@@ -9,7 +9,8 @@ use rusqlite::{Connection, TransactionBehavior};
 use crate::StoreError;
 
 /// Migrations in order: entry `i` upgrades the schema from version `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &[r"
+const MIGRATIONS: &[&str] = &[
+    r"
 CREATE TABLE repositories (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -68,9 +69,11 @@ CREATE TABLE cache_entries (
     last_used_at INTEGER NOT NULL
 );
 CREATE INDEX cache_by_use ON cache_entries(last_used_at);
-", r"
+",
+    r"
 CREATE INDEX scans_history_keyset ON scans(repository_id, generated_at DESC, id DESC);
-"];
+",
+];
 
 /// The newest schema version this build understands.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -139,13 +142,17 @@ mod tests {
         configure(&connection).unwrap();
         connection.execute_batch(MIGRATIONS[0]).unwrap();
         connection.pragma_update(None, "user_version", 1).unwrap();
-        connection.execute(
-            "INSERT INTO repositories VALUES ('repo', 'name', 'path', 'local-directory', 1, 2)",
-            [],
-        ).unwrap();
+        connection
+            .execute(
+                "INSERT INTO repositories VALUES ('repo', 'name', 'path', 'local-directory', 1, 2)",
+                [],
+            )
+            .unwrap();
         assert_eq!(migrate(&mut connection).unwrap(), 1);
         assert_eq!(version(&connection).unwrap(), SCHEMA_VERSION);
-        let count: i64 = connection.query_row("SELECT COUNT(*) FROM repositories", [], |row| row.get(0)).unwrap();
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM repositories", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(count, 1);
         let index: i64 = connection.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'scans_history_keyset'",

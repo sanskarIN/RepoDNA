@@ -115,7 +115,10 @@ pub fn repository_history(
         StoreError::Invalid(message) => LookupError::InvalidHistory(message),
         error => LookupError::Storage(error),
     };
-    let cursor = after.map(HistoryCursor::decode).transpose().map_err(invalid)?;
+    let cursor = after
+        .map(HistoryCursor::decode)
+        .transpose()
+        .map_err(invalid)?;
     let page = store
         .history_page(&repository.id, limit, cursor.as_ref())
         .map_err(invalid)?;

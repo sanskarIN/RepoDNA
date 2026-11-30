@@ -34,7 +34,11 @@ export class DesktopBackend implements Backend {
   }
 
   async history(id: string, after?: string): Promise<HistoryPage> {
-    const value = await invoke<unknown>("repository_history", { id, limit: 50, after: after ?? null });
+    const value = await invoke<unknown>("repository_history", {
+      id,
+      limit: 50,
+      after: after ?? null,
+    });
     return checkHistoryPage(value, id, after);
   }
 
