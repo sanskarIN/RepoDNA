@@ -1,4 +1,5 @@
 import { SCHEMA_MAJOR, SCHEMA_MINOR } from "@repodna/schema";
+import { ArtifactIntegrityPanel } from "../components/ArtifactIntegrityPanel";
 import { PageHeader, Panel } from "../components/common";
 import { ShortcutTable } from "../components/ShortcutHelp";
 import { RECENT_LIMIT } from "../lib/recent";
@@ -19,9 +20,11 @@ export function Settings() {
     backend,
     session,
     remember,
+    recentCanReload,
     setRemember,
     recent,
     forgetAll,
+    dataset,
   } = useApp();
   return (
     <>
@@ -72,7 +75,8 @@ export function Settings() {
                 onChange={(event) => setRemember(event.target.checked)}
               />{" "}
               Keep the last {RECENT_LIMIT} analysis files I open in this browser, so that they open
-              again from the start page and after a reload
+              again from the start page{" "}
+              {recentCanReload ? "and after a reload" : "during this visit"}
             </label>
           </fieldset>
           <p>
@@ -121,6 +125,7 @@ export function Settings() {
           </dl>
         </Panel>
       </div>
+      <ArtifactIntegrityPanel current={dataset?.dna} />
     </>
   );
 }

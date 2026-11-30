@@ -1,15 +1,34 @@
-# Next RepoDNA stable release — qualification record
+# RepoDNA feature-release qualification record
 
-> **Latest published stable:** [v1.5.2](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.2),
-> November 20, 2026. It was published from the isolated v1.5.1 maintenance line.
-> The [verified v1.5.2 publication record](../../docs/release-v1.5.2.md)
-> is separate from this future-release checklist. The v1.5.2 tag must never be reused.
+> **Latest published stable:** [v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5),
+> November 28, 2026 (isolated v1.5.x maintenance source).
+> **Next target:** v1.6.0 feature candidate, December 1, 2026, subject to all
+> checks and explicit maintainer approval. No v1.6.0 release has been published.
 
-This checklist is for **a future release after v1.5.2**. No subsequent
-version, exact source, date or feature set is approved. Require a fresh release
-decision, exact-SHA CI, CodeQL, dependency and license/security checks, complete
-cross-platform trial artifacts, checksums, and owner authorization before
-publishing anything new.
+## Active v1.6.0 candidate — November 30, 2026
+
+- **Candidate:** [PR #338](https://github.com/sanskarIN/RepoDNA/pull/338),
+  based on feature [PR #337](https://github.com/sanskarIN/RepoDNA/pull/337).
+- **Feature baseline:** commit `baa1e6ee358c59e187a5507418376f34ab97bd18`,
+  with [successful 19-job CI](https://github.com/sanskarIN/RepoDNA/actions/runs/46404815626).
+- **Published maintenance preservation:** import v1.5.5 IndexedDB retention,
+  tab synchronization and recent-selection tests before tagging the feature line.
+- **Version files:** stage `1.6.0` in Rust workspace, both Cargo lockfiles,
+  Tauri and npm workspaces; preserve all external dependency versions.
+- [ ] Exact **final candidate commit** passes all CI, CodeQL and dependency audits.
+- [ ] Unpublished release workflow completes all platform builds, SHA-256 inventory,
+  and native Windows x64 and ARM64 CLI/installer trial checks.
+- [ ] Validate release notes and What's New against the exact final tag source.
+- [ ] Complete manual clean install, upgrade, launch and uninstall tests for Windows.
+- [ ] Reconcile and merge the dependency chain [PR #334](https://github.com/sanskarIN/RepoDNA/pull/334)
+  → [PR #336](https://github.com/sanskarIN/RepoDNA/pull/336)
+  → [PR #337](https://github.com/sanskarIN/RepoDNA/pull/337), then this candidate.
+- [ ] Obtain maintainer's final approval of the exact SHA and asset checksums.
+
+Do not confuse a release trial's saved artifacts with a published tag. The
+separate v1.5.6 backport PR #335 remains outside this feature candidate.
+
+## Archived v1.5.2 maintenance qualification — historical context
 
 ## Published v1.5.2 checkpoint — November 20, 2026
 

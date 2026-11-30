@@ -36,8 +36,50 @@ test('tag publications refuse provisional changelog wording before platform buil
     prepare,
     /RELEASE_TAG: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'tag' && github\.ref_name \|\| inputs\.tag \}\}/,
   );
-  assert.match(prepare, /if \[ -n "\$RELEASE_TAG" \]; then/);
+  assert.match(prepare, /if \[ -n "\$RELEASE_TAG" \] \|\|/);
+  assert.match(prepare, /release\/v\*-final-qualification-\*/);
+  assert.match(prepare, /release\/v\*-candidate-\*/);
   assert.match(prepare, /node packaging\/release\/check-version\.mjs --publish/);
   assert.match(prepare, /if \[ -n "\$TAG" \]; then/);
   assert.match(prepare, /publish=false/);
+});
+
+test('unpublished Windows trials execute native CLIs and verify built installers', () => {
+  const native = job('trial-native-windows-cli');
+  const windows = job('trial-windows-qa');
+  const publish = job('publish');
+  assert.match(native, /windows-11-arm/);
+  assert.match(native, /RuntimeInformation\]::OSArchitecture/);
+  assert.match(native, /--no-store --quiet/);
+  assert.match(native, /if: needs\.prepare\.outputs\.publish == 'false'/);
+  assert.match(windows, /needs: \[prepare, trial-assets\]/);
+  assert.match(windows, /check-windows-trial\.ps1/);
+  assert.match(windows, /if: needs\.prepare\.outputs\.publish == 'false'/);
+  assert.match(publish, /if: needs\.prepare\.outputs\.publish == 'true'/);
+  assert.doesNotMatch(native, /outputs\.version\s*==/);
+  assert.doesNotMatch(windows, /outputs\.version\s*==/);
+});
+
+test('the desktop dependency lockfile retains the patched cookie version', () => {
+  const lock = readFileSync('apps/desktop/src-tauri/Cargo.lock', 'utf8');
+  const installed = lock.match(/\[\[package\]\]\r?\nname = "cookie"\r?\nversion = "[^"]+"\r?\nsource = "[^"]+"\r?\nchecksum = "[^"]+"/g) ?? [];
+  assert.equal(installed.length, 1);
+  assert.match(installed[0], /version = "0\.18\.3"/);
+  assert.doesNotMatch(lock, /name = "cookie"\r?\nversion = "0\.18\.2"/);
+});
+
+test('obsolete branch release trials cannot cancel a tag publication', () => {
+  assert.match(workflow, /group: release-\$\{\{ github\.workflow \}\}-\$\{\{ inputs\.tag/);
+  assert.match(workflow, /format\('tag-\{0\}', inputs\.tag\)/);
+  assert.match(workflow, /cancel-in-progress: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'branch' \}\}/);
+  assert.match(job('prepare'), /publish=false/);
+  assert.match(job('publish'), /if: needs\.prepare\.outputs\.publish == 'true'/);
+});
+
+test('CodeQL scans unpublished release branches before publication', () => {
+  const codeql = readFileSync('.github/workflows/codeql.yml', 'utf8');
+  assert.match(codeql, /branches: \[ "main", "release\/v\*" \]/);
+  assert.match(codeql, /group: codeql-\$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}/);
+  assert.match(codeql, /cancel-in-progress: \$\{\{ github\.event_name == 'push'/);
+  assert.match(codeql, /github\.ref_name != 'main'/);
 });

@@ -40,15 +40,15 @@ Open the printed link. The start page lets you:
   with a profile. Progress is shown while it runs, and the result is stored.
   Development builds after v1.5.0 also accept GitHub
   `https://github.com/owner/repo/tree/branch` links, checking out that branch
-  before analysis. GitHub branch links are not yet supported by the
-  published v1.5.0 installers. This needs the native Git backend;
+  before analysis. GitHub branch links are not supported by the latest
+  published v1.5.5 maintenance installers. This needs the native Git backend;
   the static hosted web version cannot clone remote repositories.
   In subsequent development builds, choose **Source revision** to select
   a branch, tag, or full commit SHA separately from the URL; manual selection
   wins over the URL's candidate. The form previews GitHub branch links
   without contacting GitHub. Actual checkout verification occurs only when
   an analysis starts. These additional controls are not in published
-  v1.5.2 maintenance installers.
+  v1.5.5 maintenance installers.
 - **Open a stored analysis** from this machine. With more than eight, the newest are
   listed first, and a filter finds the others by name or location.
 - **Open an analysis file** (`repodna.json` or `.repodna`), by choosing it or dropping it

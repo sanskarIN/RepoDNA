@@ -7,11 +7,13 @@ the severity you choose. It runs on the runner: the code is never uploaded. It d
 the RepoDNA release it runs from this repository's releases, and checks it against the
 release's `SHA256SUMS.txt`.
 
-**Version compatibility:** These examples use the published stable tag
-`v1.5.2`, released November 20, 2026. It retains the
+**Version compatibility:** These examples intentionally pin
+`v1.5.5` (published November 28, 2026) for reproducibility. It retains the
 `changes.architecture.fileOwners` CI JSON field first shipped in v1.5.0.
-Later features on `main` do not automatically appear when pinned to
-`@v1.5.2`. See the [review guide](reviewing-changes.md) before upgrading.
+For newer features, select a tag from the
+[latest releases page](https://github.com/sanskarIN/RepoDNA/releases/latest).
+New code merged to `main` does not change the behavior of an older pinned tag.
+See the [review guide](reviewing-changes.md) before upgrading.
 
 ```yaml
 name: RepoDNA
@@ -32,7 +34,7 @@ jobs:
         with:
           # The whole history, for the history, hotspot, and evolution analyses.
           fetch-depth: 0
-      - uses: sanskarIN/RepoDNA@v1.5.2
+      - uses: sanskarIN/RepoDNA@v1.5.5
         with:
           fail-on: warning
 ```
@@ -64,7 +66,7 @@ reason in your `repodna.toml` (`[[suppress]]`, see [configuration](configuration
 
 ```yaml
       - id: repodna
-        uses: sanskarIN/RepoDNA@v1.5.2
+        uses: sanskarIN/RepoDNA@v1.5.5
         with:
           report: ${{ runner.temp }}/repodna-report
       - uses: actions/upload-artifact@v7
@@ -92,11 +94,11 @@ out in a folder of its own, so that neither analysis includes the other:
           path: base
           fetch-depth: 0
       - id: base
-        uses: sanskarIN/RepoDNA@v1.5.2
+        uses: sanskarIN/RepoDNA@v1.5.5
         with:
           path: base
           annotate: false
-      - uses: sanskarIN/RepoDNA@v1.5.2
+      - uses: sanskarIN/RepoDNA@v1.5.5
         with:
           path: head
           baseline: ${{ steps.base.outputs.analysis }}

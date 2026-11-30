@@ -201,7 +201,7 @@ describe("local server API responses", () => {
       new Response(JSON.stringify({ id: "job-1", status: "unexpected" }), { status: 200 }),
     );
     await expect(new ServerBackend(null).job("job-1")).rejects.toThrow(
-      "The server returned an invalid scan job.",
+      "The backend returned an invalid scan job.",
     );
   });
 
@@ -210,7 +210,7 @@ describe("local server API responses", () => {
       new Response(JSON.stringify({ ...validJob, warnings: [null] }), { status: 200 }),
     );
     await expect(new ServerBackend(null).job("job-1")).rejects.toThrow(
-      "The server returned an invalid scan job.",
+      "The backend returned an invalid scan job.",
     );
   });
 
@@ -219,7 +219,7 @@ describe("local server API responses", () => {
       new Response(JSON.stringify({ ...validJob, filesDone: -10 }), { status: 200 }),
     );
     await expect(new ServerBackend(null).job("job-1")).rejects.toThrow(
-      "The server returned an invalid scan job.",
+      "The backend returned an invalid scan job.",
     );
   });
 

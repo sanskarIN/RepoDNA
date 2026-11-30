@@ -77,9 +77,9 @@ complete artifact. See [sharing a review](workflows.md#share-a-review-without-sh
 
 **Why does the web interface show a feature that the latest installer does not?**
 The hosted web interface is deployed from `main` and can be newer than
-published desktop and CLI builds. As of **November 6, 2026**, the latest
-published stable release is **[v1.5.0](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.0)**;
-local Findings export review and CI per-file module ownership ship in v1.5.0.
+published desktop and CLI builds. As of **November 30, 2026**, the latest
+published stable release is **[v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5)**;
+local Findings export review and CI per-file module ownership first shipped in v1.5.0.
 New features merged to `main` after that release may still be web-only until
 a later tagged release.
 See the [version-aware review guide](reviewing-changes.md).
