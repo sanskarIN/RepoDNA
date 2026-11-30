@@ -164,9 +164,7 @@ describe("saved history chronology and filtering", () => {
       "2026-01-01T23:59:60Z",
       "2026-01-01T12:30:00+24:00",
     ];
-    const rows = invalid.map((generatedAt, i) =>
-      scan(`invalid-${i}`, i, i + 1, { generatedAt }),
-    );
+    const rows = invalid.map((generatedAt, i) => scan(`invalid-${i}`, i, i + 1, { generatedAt }));
     rows.push(scan("valid-last", 0, 9, { generatedAt: "2026-01-01T23:59:59.999Z" }));
     rows.push(scan("valid-offset", 0, 10, { generatedAt: "2026-01-02T05:29:59.999+05:30" }));
     const result = buildHistoryTrend(rows, "codeLines");

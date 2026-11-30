@@ -219,10 +219,9 @@ function timestamp(value: string): number | null {
   // real calendar date; do not let a host's timezone affect ordering.
   // Date.parse accepts 24:00:00 and rolls it over to the next day; that is
   // not a valid recorded clock time for a scan.
-  const parts =
-    /^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.exec(
-      value,
-    );
+  const parts = /^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.exec(
+    value,
+  );
   if (
     !parts ||
     utcDay(value.slice(0, 10)) === null ||
