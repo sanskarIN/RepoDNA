@@ -15,6 +15,13 @@ import { VERSION_FILES, planVersionBump } from "../prepare-version.mjs";
 
 const executable = resolve("packaging/release/prepare-version.mjs");
 const checker = resolve("packaging/release/check-version.mjs");
+
+// Remain valid after staging the actual release: choose the following minor
+// version, rather than assuming a hard-coded target will remain in the future.
+function nextMinorVersion(current) {
+  const [major, minor] = current.split(".");
+  return `${major}.${BigInt(minor) + 1n}.0`;
+}
 const load = () =>
   Object.fromEntries(VERSION_FILES.map((path) => [path, readFileSync(path, "utf8")]));
 
@@ -38,7 +45,7 @@ function run(root, args) {
 test("plans one consistent version bump without mutating input or third-party dependencies", () => {
   const original = load();
   const current = JSON.parse(original["package.json"]).version;
-  const target = "1.6.0";
+  const target = nextMinorVersion(current);
   assert.notEqual(current, target, "use a future release in this test");
   const plan = planVersionBump(original, target);
   assert.equal(plan.current, current);
@@ -73,12 +80,13 @@ test("plans one consistent version bump without mutating input or third-party de
 
 test("prepared versions pass the repository release metadata checker after a dated changelog entry", (t) => {
   const root = fixture(t);
-  const plan = planVersionBump(load(), "1.6.0");
+  const target = nextMinorVersion(JSON.parse(load()["package.json"]).version);
+  const plan = planVersionBump(load(), target);
   for (const [path, updated] of plan.changes) writeFileSync(join(root, path), updated);
   const changelog = join(root, "CHANGELOG.md");
   const original = readFileSync(changelog, "utf8");
   writeFileSync(changelog, original.replace("## [Unreleased]",
-    "## [Unreleased]\n\n## [1.6.0] - 2026-11-20\n\n### Added\n\n- Release qualification fixture only.\n"));
+    `## [Unreleased]\n\n## [${target}] - 2026-11-20\n\n### Added\n\n- Release qualification fixture only.\n`));
   const checked = spawnSync(process.execPath, [checker], { cwd: root, encoding: "utf8" });
   assert.equal(checked.status, 0, checked.stderr);
 });
@@ -90,19 +98,22 @@ test("rejects stale internal manifests and lockfiles before producing any plan",
     '"@repodna/schema": "' + JSON.parse(source["package.json"]).version + '"',
     '"@repodna/schema": "0.0.1"',
   );
-  assert.throws(() => planVersionBump(badWeb, "1.6.0"), /@repodna\/schema is not aligned/);
+  const target = nextMinorVersion(JSON.parse(source["package.json"]).version);
+  assert.throws(() => planVersionBump(badWeb, target), /@repodna\/schema is not aligned/);
 
   const badLock = { ...source };
   badLock["Cargo.lock"] = badLock["Cargo.lock"].replace(
     /name = "repodna-core"\r?\nversion = "[^"]+"/,
     'name = "repodna-core"\nversion = "0.0.1"',
   );
-  assert.throws(() => planVersionBump(badLock, "1.6.0"), /Cargo\.lock: repodna-core version mismatch/);
+  assert.throws(() => planVersionBump(badLock, target), /Cargo\.lock: repodna-core version mismatch/);
 });
 
 test("rejects old versions, prereleases, and malformed versions", () => {
   const source = load();
-  for (const bad of ["1.5.0", "0.0.1", "1.6.0-alpha.1", "v1.6.0", "1.06.0", "1.6"]) {
+  const current = JSON.parse(source["package.json"]).version;
+  const target = nextMinorVersion(current);
+  for (const bad of [current, "0.0.1", `${target}-alpha.1`, `v${target}`, "1.06.0", "1.6"]) {
     assert.throws(() => planVersionBump(source, bad), undefined, bad);
   }
 });
@@ -111,15 +122,16 @@ test("CLI previews changes without touching disk; writing requires an explicit f
   const root = fixture(t);
   const manifest = join(root, "package.json");
   const before = readFileSync(manifest, "utf8");
-  const dry = run(root, ["1.6.0"]);
+  const target = nextMinorVersion(JSON.parse(before).version);
+  const dry = run(root, [target]);
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /dry run only/);
   assert.equal(readFileSync(manifest, "utf8"), before);
-  const invalid = run(root, ["1.6.0", "--publish"]);
+  const invalid = run(root, [target, "--publish"]);
   assert.notEqual(invalid.status, 0);
   assert.equal(readFileSync(manifest, "utf8"), before);
-  const apply = run(root, ["1.6.0", "--write"]);
+  const apply = run(root, [target, "--write"]);
   assert.equal(apply.status, 0, apply.stderr);
-  assert.equal(JSON.parse(readFileSync(manifest, "utf8")).version, "1.6.0");
+  assert.equal(JSON.parse(readFileSync(manifest, "utf8")).version, target);
   assert.match(apply.stdout, /never publishes/);
 });
