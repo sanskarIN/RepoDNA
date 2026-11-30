@@ -68,7 +68,8 @@ function read<T>(
       signal?.removeEventListener("abort", abort);
       finish();
     };
-    const abort = () => complete(() => reject(new DOMException("Folder listing cancelled.", "AbortError")));
+    const abort = () =>
+      complete(() => reject(new DOMException("Folder listing cancelled.", "AbortError")));
     signal?.addEventListener("abort", abort, { once: true });
     timer = clock.set(
       () => complete(() => reject(new FolderReadError(`${label} did not respond in time.`))),
@@ -154,7 +155,8 @@ export async function enumerateFolder(
       );
       checkAbort(signal);
       current.offset = 0;
-      if (!Array.isArray(current.batch)) throw new FolderReadError("Invalid directory reader response.");
+      if (!Array.isArray(current.batch))
+        throw new FolderReadError("Invalid directory reader response.");
       if (!current.batch.length) {
         stack.pop();
         report();
@@ -163,7 +165,9 @@ export async function enumerateFolder(
       // Count the entire batch before scheduling any reads from it.
       visited += current.batch.length;
       if (visited > limits.entries) {
-        throw new FolderReadError(`The selected folder exceeds ${limits.entries} directory entries.`);
+        throw new FolderReadError(
+          `The selected folder exceeds ${limits.entries} directory entries.`,
+        );
       }
     }
     const entry = current.batch[current.offset++];

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { DependencyRecord, FileRecord, Finding, RepositoryDna, LanguageStat, ModuleRecord, ModuleEdge, DependencyCycle } from "@repodna/schema";
+import type {
+  DependencyRecord,
+  FileRecord,
+  Finding,
+  RepositoryDna,
+  LanguageStat,
+  ModuleRecord,
+  ModuleEdge,
+  DependencyCycle,
+} from "@repodna/schema";
 import {
   compareAnalyses,
   filterAnalysisChanges,
@@ -68,7 +77,13 @@ function artifact(
     structure: { status: "analyzed", files, totalFiles: files.length },
     dependencies: { status: "analyzed", dependencies },
     languages: { status: "analyzed", languages: [] },
-    architecture: { status: "analyzed", method: "lexical", modules: [], moduleEdges: [], cycles: [] },
+    architecture: {
+      status: "analyzed",
+      method: "lexical",
+      modules: [],
+      moduleEdges: [],
+      cycles: [],
+    },
     findings,
   } as unknown as RepositoryDna;
 }
@@ -91,11 +106,21 @@ describe("repository identity evidence", () => {
   });
 
   it("does not conflate custom SSH paths, ports, or case-sensitive providers", () => {
-    expect(remoteIdentity("https://example.org/team/repo")).not.toBe(remoteIdentity("git@example.org:team/repo"));
-    expect(remoteIdentity("ssh://git@example.org:2222/team/repo")).not.toBe(remoteIdentity("ssh://git@example.org/team/repo"));
-    expect(remoteIdentity("git@example.org:team/repo")).not.toBe(remoteIdentity("git@example.org:/team/repo"));
-    expect(remoteIdentity("https://gitlab.com/Group/Repo")).not.toBe(remoteIdentity("https://gitlab.com/group/repo"));
-    expect(remoteIdentity("https://gitlab.com/team/subgroup/repo.git")).toBe("gitlab.com/team/subgroup/repo");
+    expect(remoteIdentity("https://example.org/team/repo")).not.toBe(
+      remoteIdentity("git@example.org:team/repo"),
+    );
+    expect(remoteIdentity("ssh://git@example.org:2222/team/repo")).not.toBe(
+      remoteIdentity("ssh://git@example.org/team/repo"),
+    );
+    expect(remoteIdentity("git@example.org:team/repo")).not.toBe(
+      remoteIdentity("git@example.org:/team/repo"),
+    );
+    expect(remoteIdentity("https://gitlab.com/Group/Repo")).not.toBe(
+      remoteIdentity("https://gitlab.com/group/repo"),
+    );
+    expect(remoteIdentity("https://gitlab.com/team/subgroup/repo.git")).toBe(
+      "gitlab.com/team/subgroup/repo",
+    );
   });
 
   it("declines local, unsupported, malformed, encoded, and browser-page inputs", () => {
@@ -136,9 +161,13 @@ describe("repository identity evidence", () => {
   });
 
   it("uses an exact stored repository selection or identical analysis identifier", () => {
-    expect(repositoryRelation(artifact("a"), artifact("b"), "store-1", "store-1").relation).toBe("same");
+    expect(repositoryRelation(artifact("a"), artifact("b"), "store-1", "store-1").relation).toBe(
+      "same",
+    );
     expect(repositoryRelation(artifact("same"), artifact("same")).relation).toBe("same");
-    expect(repositoryRelation(artifact("a"), artifact("b"), "store-1", "store-2").relation).toBe("unknown");
+    expect(repositoryRelation(artifact("a"), artifact("b"), "store-1", "store-2").relation).toBe(
+      "unknown",
+    );
   });
 
   it("uses matching primary remotes while declining an ambiguous primary identity", () => {
@@ -154,25 +183,46 @@ describe("repository identity evidence", () => {
 
 describe("file inventory comparison", () => {
   it("reports additions, removals, recorded content changes, and classification changes", () => {
-    const before = artifact("b", [file("removed", 30, "1111111111111111"), file("modified"), file("metadata"), file("same")]);
-    const after = artifact("a", [file("added", 10, "2222222222222222"), file("modified", 20, "abcdef0123456789"), { ...file("metadata"), category: "test" }, file("same")]);
+    const before = artifact("b", [
+      file("removed", 30, "1111111111111111"),
+      file("modified"),
+      file("metadata"),
+      file("same"),
+    ]);
+    const after = artifact("a", [
+      file("added", 10, "2222222222222222"),
+      file("modified", 20, "abcdef0123456789"),
+      { ...file("metadata"), category: "test" },
+      file("same"),
+    ]);
     const changes = compareAnalyses(after, before).files;
     expect(changes.coverage.absenceComparable).toBe(true);
     expect(changes.changes.map((item) => [item.label, item.kind])).toEqual([
-      ["added", "added"], ["metadata", "metadata"], ["modified", "modified"], ["removed", "removed"],
+      ["added", "added"],
+      ["metadata", "metadata"],
+      ["modified", "modified"],
+      ["removed", "removed"],
     ]);
-    expect(changes.changes.find((item) => item.label === "modified")?.details).toContain("Recorded content hash changed");
+    expect(changes.changes.find((item) => item.label === "modified")?.details).toContain(
+      "Recorded content hash changed",
+    );
   });
 
   it("uses byte-size evidence when the content hash was not recorded", () => {
-    const result = compareAnalyses(artifact("a", [file("x", 30, null)]), artifact("b", [file("x", 20, null)])).files;
+    const result = compareAnalyses(
+      artifact("a", [file("x", 30, null)]),
+      artifact("b", [file("x", 20, null)]),
+    ).files;
     expect(result.changes[0]?.kind).toBe("modified");
     expect(result.changes[0]?.details).toEqual(["Byte size changed"]);
     expect(result.unverified).toBe(0);
   });
 
   it("does not equate same-size files without valid content hashes", () => {
-    const result = compareAnalyses(artifact("a", [file("x", 20, null), file("y", 20, "bad")]), artifact("b", [file("x", 20, null), file("y", 20, "bad")])).files;
+    const result = compareAnalyses(
+      artifact("a", [file("x", 20, null), file("y", 20, "bad")]),
+      artifact("b", [file("x", 20, null), file("y", 20, "bad")]),
+    ).files;
     expect(result.changes).toEqual([]);
     expect(result.unverified).toBe(2);
   });
@@ -191,12 +241,24 @@ describe("file inventory comparison", () => {
   it("marks differences as observations when settings, analyzer versions, or privacy differ", () => {
     const before = artifact("b", [file("old")]);
     for (const modify of [
-      (dna: RepositoryDna) => { dna.analysisMetadata.configHash = "different"; },
-      (dna: RepositoryDna) => { dna.analysisMetadata.profile = "quick"; },
-      (dna: RepositoryDna) => { dna.tool.version = "1.5.1"; },
-      (dna: RepositoryDna) => { dna.analysisMetadata.privacy.preset = "public"; },
-      (dna: RepositoryDna) => { dna.analysisMetadata.partial = true; },
-      (dna: RepositoryDna) => { dna.analysisMetadata.privacy.redactions = ["paths removed"]; },
+      (dna: RepositoryDna) => {
+        dna.analysisMetadata.configHash = "different";
+      },
+      (dna: RepositoryDna) => {
+        dna.analysisMetadata.profile = "quick";
+      },
+      (dna: RepositoryDna) => {
+        dna.tool.version = "1.5.1";
+      },
+      (dna: RepositoryDna) => {
+        dna.analysisMetadata.privacy.preset = "public";
+      },
+      (dna: RepositoryDna) => {
+        dna.analysisMetadata.partial = true;
+      },
+      (dna: RepositoryDna) => {
+        dna.analysisMetadata.privacy.redactions = ["paths removed"];
+      },
     ]) {
       const after = artifact("a", []);
       modify(after);
@@ -207,7 +269,10 @@ describe("file inventory comparison", () => {
   });
 
   it("recognizes a unique possible move without claiming Git rename detection", () => {
-    const result = compareAnalyses(artifact("a", [file("new/path")]), artifact("b", [file("old/path")])).files;
+    const result = compareAnalyses(
+      artifact("a", [file("new/path")]),
+      artifact("b", [file("old/path")]),
+    ).files;
     expect(result.changes.map((item) => [item.kind, item.before, item.after])).toEqual([
       ["possible-move", "old/path", "new/path"],
     ]);
@@ -217,7 +282,10 @@ describe("file inventory comparison", () => {
     for (const [after, before] of [
       [[file("new-1"), file("new-2")], [file("old")]],
       [[file("new")], [file("old-1"), file("old-2")]],
-      [[file("same"), file("new")], [file("same"), file("old")]],
+      [
+        [file("same"), file("new")],
+        [file("same"), file("old")],
+      ],
       [[file("same"), file("new")], [file("same")]],
     ] as [FileRecord[], FileRecord[]][]) {
       const result = compareAnalyses(artifact("a", after), artifact("b", before)).files;
@@ -234,7 +302,10 @@ describe("file inventory comparison", () => {
   });
 
   it("excludes duplicate file identifiers without selecting arbitrary content", () => {
-    const result = compareAnalyses(artifact("a", [file("x", 10), file("x", 20)]), artifact("b", [file("x", 30)])).files;
+    const result = compareAnalyses(
+      artifact("a", [file("x", 10), file("x", 20)]),
+      artifact("b", [file("x", 30)]),
+    ).files;
     expect(result.ambiguousKeys).toBe(1);
     expect(result.changes).toEqual([]);
   });
@@ -251,7 +322,10 @@ describe("file inventory comparison", () => {
     const before = [file("z", 10, "1111111111111111"), file("a", 20, "2222222222222222")];
     const after = [file("b", 11, "3333333333333333"), file("z", 20, "1111111111111111")];
     const one = compareAnalyses(artifact("a", after), artifact("b", before));
-    const two = compareAnalyses(artifact("a", [...after].reverse()), artifact("b", [...before].reverse()));
+    const two = compareAnalyses(
+      artifact("a", [...after].reverse()),
+      artifact("b", [...before].reverse()),
+    );
     expect(one).toEqual(two);
   });
 });
@@ -266,32 +340,51 @@ describe("dependency comparison", () => {
       scope: "development",
       manifests: ["packages/lib/package.json"],
     };
-    const result = compareAnalyses(artifact("a", [], [after]), artifact("b", [], [before])).dependencies;
+    const result = compareAnalyses(
+      artifact("a", [], [after]),
+      artifact("b", [], [before]),
+    ).dependencies;
     expect(result.changes.length).toBe(1);
     expect(result.changes[0]?.details).toEqual([
-      "Declared requirement changed", "Resolved versions changed", "Usage scope changed", "Declaring manifests changed",
+      "Declared requirement changed",
+      "Resolved versions changed",
+      "Usage scope changed",
+      "Declaring manifests changed",
     ]);
   });
 
   it("does not report reordered version and manifest sets as changes", () => {
     const before = { ...dependency("lib"), resolved: ["1", "2"], manifests: ["a", "b"] };
     const after = { ...before, resolved: ["2", "1", "1"], manifests: ["b", "a"] };
-    expect(compareAnalyses(artifact("a", [], [after]), artifact("b", [], [before])).dependencies.changes).toEqual([]);
+    expect(
+      compareAnalyses(artifact("a", [], [after]), artifact("b", [], [before])).dependencies.changes,
+    ).toEqual([]);
   });
 
   it("does not merge identical names across package ecosystems", () => {
     const a = artifact("a", [], [dependency("lib")]);
     const b = artifact("b", [], [{ ...dependency("lib"), ecosystem: "cargo" }]);
     const changes = compareAnalyses(a, b).dependencies.changes;
-    expect(changes.map((item) => [item.label, item.kind])).toEqual([["cargo: lib", "removed"], ["npm: lib", "added"]]);
+    expect(changes.map((item) => [item.label, item.kind])).toEqual([
+      ["cargo: lib", "removed"],
+      ["npm: lib", "added"],
+    ]);
   });
 
   it("detects reassociated requirements even when the aggregate field sets match", () => {
     const one = dependency("lib", "1");
     const two = { ...dependency("lib", "2"), scope: "development" as const };
-    const after = [{ ...one, requirement: "2" }, { ...two, requirement: "1" }];
-    const result = compareAnalyses(artifact("a", [], after), artifact("b", [], [one, two])).dependencies;
-    expect(result.changes[0]?.details).toEqual(["Association of requirements, scopes or manifests changed"]);
+    const after = [
+      { ...one, requirement: "2" },
+      { ...two, requirement: "1" },
+    ];
+    const result = compareAnalyses(
+      artifact("a", [], after),
+      artifact("b", [], [one, two]),
+    ).dependencies;
+    expect(result.changes[0]?.details).toEqual([
+      "Association of requirements, scopes or manifests changed",
+    ]);
   });
 
   it("detects lost dependencies only when both inventories were comparable", () => {
@@ -307,25 +400,37 @@ describe("finding comparison", () => {
   it("distinguishes suppression transitions from disappeared findings", () => {
     const original = finding("s");
     const suppressed = { ...original, suppressed: { reason: "accepted", source: "repo" } };
-    const result = compareAnalyses(artifact("a", [], [], [suppressed, finding("new")]), artifact("b", [], [], [original, finding("gone")])).findings;
+    const result = compareAnalyses(
+      artifact("a", [], [], [suppressed, finding("new")]),
+      artifact("b", [], [], [original, finding("gone")]),
+    ).findings;
     expect(result.coverage.absenceComparable).toBe(false);
     expect(result.changes.map((item) => [item.key, item.kind])).toEqual([
-      ["gone", "only-baseline"], ["new", "only-current"], ["s", "suppressed"],
+      ["gone", "only-baseline"],
+      ["new", "only-current"],
+      ["s", "suppressed"],
     ]);
-    expect(compareAnalyses(artifact("a", [], [], [original]), artifact("b", [], [], [suppressed])).findings.changes[0]?.kind).toBe("unsuppressed");
+    expect(
+      compareAnalyses(artifact("a", [], [], [original]), artifact("b", [], [], [suppressed]))
+        .findings.changes[0]?.kind,
+    ).toBe("unsuppressed");
   });
 
   it("records severity and confidence changes for stable finding IDs", () => {
     const before = finding("id");
     const after = { ...before, severity: "critical" as const, confidence: "high" as const };
-    const change = compareAnalyses(artifact("a", [], [], [after]), artifact("b", [], [], [before])).findings.changes[0];
+    const change = compareAnalyses(artifact("a", [], [], [after]), artifact("b", [], [], [before]))
+      .findings.changes[0];
     expect(change?.kind).toBe("modified");
     expect(change?.details).toEqual(["Severity changed", "Confidence changed"]);
   });
 
   it("does not silently compare conflicting duplicate finding identifiers", () => {
     const before = finding("x");
-    const result = compareAnalyses(artifact("a", [], [], [before, { ...before, title: "other" }]), artifact("b", [], [], [before])).findings;
+    const result = compareAnalyses(
+      artifact("a", [], [], [before, { ...before, title: "other" }]),
+      artifact("b", [], [], [before]),
+    ).findings;
     expect(result.ambiguousKeys).toBe(1);
     expect(result.changes).toEqual([]);
   });
@@ -333,34 +438,82 @@ describe("finding comparison", () => {
   it("does not treat reordered path lists as changed evidence", () => {
     const before = { ...finding("id"), paths: ["a", "b"] };
     const after = { ...before, paths: ["b", "a"] };
-    expect(compareAnalyses(artifact("a", [], [], [after]), artifact("b", [], [], [before])).findings.changes).toEqual([]);
+    expect(
+      compareAnalyses(artifact("a", [], [], [after]), artifact("b", [], [], [before])).findings
+        .changes,
+    ).toEqual([]);
   });
 
   it("filters the observed change set by kind and case-insensitive evidence text", () => {
-    const result = compareAnalyses(artifact("a", [file("NEW")]), artifact("b", [file("old", 10)])).files;
-    expect(filterAnalysisChanges(result.changes, "new", "all").map((change) => change.label)).toEqual(["NEW"]);
-    expect(filterAnalysisChanges(result.changes, "", "removed").map((change) => change.label)).toEqual(["old"]);
+    const result = compareAnalyses(
+      artifact("a", [file("NEW")]),
+      artifact("b", [file("old", 10)]),
+    ).files;
+    expect(
+      filterAnalysisChanges(result.changes, "new", "all").map((change) => change.label),
+    ).toEqual(["NEW"]);
+    expect(
+      filterAnalysisChanges(result.changes, "", "removed").map((change) => change.label),
+    ).toEqual(["old"]);
     expect(filterAnalysisChanges(result.changes, "unmatched", "all")).toEqual([]);
   });
 });
 
 function language(id: string, overrides: Partial<LanguageStat> = {}): LanguageStat {
-  return { id, name: id, files: 2, bytes: 100, codeLines: 10, commentLines: 2, blankLines: 1,
-    capability: "lexical", kind: "programming", share: 0.5, ...overrides };
+  return {
+    id,
+    name: id,
+    files: 2,
+    bytes: 100,
+    codeLines: 10,
+    commentLines: 2,
+    blankLines: 1,
+    capability: "lexical",
+    kind: "programming",
+    share: 0.5,
+    ...overrides,
+  };
 }
 
 function module(id: string, overrides: Partial<ModuleRecord> = {}): ModuleRecord {
-  return { id, name: id, path: id, kind: "directory", inferred: true, confidence: "medium",
-    evidence: [], files: 2, codeLines: 20, fanIn: 1, fanOut: 1, instability: 0.5,
-    centrality: 0.2, layer: 1, language: "rust", ...overrides };
+  return {
+    id,
+    name: id,
+    path: id,
+    kind: "directory",
+    inferred: true,
+    confidence: "medium",
+    evidence: [],
+    files: 2,
+    codeLines: 20,
+    fanIn: 1,
+    fanOut: 1,
+    instability: 0.5,
+    centrality: 0.2,
+    layer: 1,
+    language: "rust",
+    ...overrides,
+  };
 }
 
 function edge(from: string, to: string, weight = 1): ModuleEdge {
   return { from, to, weight, confidence: "medium", samples: [] };
 }
 
-function cycle(id: string, members = ["a", "b"], level: DependencyCycle["level"] = "module"): DependencyCycle {
-  return { id, members, level, path: [...members, members[0]!], languages: ["rust"], evidence: [], confidence: "medium" };
+function cycle(
+  id: string,
+  members = ["a", "b"],
+  level: DependencyCycle["level"] = "module",
+): DependencyCycle {
+  return {
+    id,
+    members,
+    level,
+    path: [...members, members[0]!],
+    languages: ["rust"],
+    evidence: [],
+    confidence: "medium",
+  };
 }
 
 describe("language and architecture inventory comparisons", () => {
@@ -376,14 +529,27 @@ describe("language and architecture inventory comparisons", () => {
     const after = artifact("after");
     before.languages.languages = [language("rust"), language("python")];
     after.languages.languages = [language("rust"), language("typescript")];
-    expect(compareAnalyses(after, before).languages.changes.map(({ label, kind }) => [label, kind])).toEqual([["python", "removed"], ["typescript", "added"]]);
+    expect(
+      compareAnalyses(after, before).languages.changes.map(({ label, kind }) => [label, kind]),
+    ).toEqual([
+      ["python", "removed"],
+      ["typescript", "added"],
+    ]);
   });
 
   it("reports changed language metrics, capability and family separately", () => {
     const before = artifact("before");
     const after = artifact("after");
     before.languages.languages = [language("typescript")];
-    after.languages.languages = [language("typescript", { codeLines: 30, files: 4, share: 0.75, capability: "syntactic", kind: "data" })];
+    after.languages.languages = [
+      language("typescript", {
+        codeLines: 30,
+        files: 4,
+        share: 0.75,
+        capability: "syntactic",
+        kind: "data",
+      }),
+    ];
     const changes = compareAnalyses(after, before).languages.changes;
     expect(changes.length).toBe(1);
     expect(changes[0]?.details).toContain("Code lines: 10 → 30");
@@ -415,9 +581,16 @@ describe("language and architecture inventory comparisons", () => {
     const before = artifact("before");
     const after = artifact("after");
     before.architecture.modules = [module("core"), module("old")];
-    after.architecture.modules = [module("core", { inferred: false, kind: "package", fanIn: 5, layer: 0 }), module("new")];
+    after.architecture.modules = [
+      module("core", { inferred: false, kind: "package", fanIn: 5, layer: 0 }),
+      module("new"),
+    ];
     const result = compareAnalyses(after, before).modules;
-    expect(result.changes.map(({ key, kind }) => [key, kind])).toEqual([["core", "modified"], ["new", "added"], ["old", "removed"]]);
+    expect(result.changes.map(({ key, kind }) => [key, kind])).toEqual([
+      ["core", "modified"],
+      ["new", "added"],
+      ["old", "removed"],
+    ]);
     expect(result.changes[0]?.details).toContain("Boundary kind: directory → package");
     expect(result.changes[0]?.details).toContain("Incoming modules: 1 → 5");
     expect(result.changes[0]?.details).toContain("Layer: 1 → 0");
@@ -426,11 +599,17 @@ describe("language and architecture inventory comparisons", () => {
   it("compares optional module dependencies as sets and optional metrics as nullable", () => {
     const before = artifact("before");
     const after = artifact("after");
-    before.architecture.modules = [module("core", { layer: null, language: undefined, externalDependencies: ["a", "b", "a"] })];
-    after.architecture.modules = [module("core", { layer: undefined, language: null, externalDependencies: ["b", "a"] })];
+    before.architecture.modules = [
+      module("core", { layer: null, language: undefined, externalDependencies: ["a", "b", "a"] }),
+    ];
+    after.architecture.modules = [
+      module("core", { layer: undefined, language: null, externalDependencies: ["b", "a"] }),
+    ];
     expect(compareAnalyses(after, before).modules.changes).toEqual([]);
     after.architecture.modules[0]!.externalDependencies = ["a", "c"];
-    expect(compareAnalyses(after, before).modules.changes[0]?.details).toEqual(["Recorded external dependencies changed"]);
+    expect(compareAnalyses(after, before).modules.changes[0]?.details).toEqual([
+      "Recorded external dependencies changed",
+    ]);
   });
 
   it("does not claim that modules disappeared after the inference method changed", () => {
@@ -450,7 +629,10 @@ describe("language and architecture inventory comparisons", () => {
     before.architecture.moduleEdges = [edge("a", "b")];
     after.architecture.moduleEdges = [edge("b", "a")];
     const result = compareAnalyses(after, before).moduleEdges;
-    expect(result.changes.map(({ label, kind }) => [label, kind])).toEqual([["a → b", "removed"], ["b → a", "added"]]);
+    expect(result.changes.map(({ label, kind }) => [label, kind])).toEqual([
+      ["a → b", "removed"],
+      ["b → a", "added"],
+    ]);
   });
 
   it("distinguishes edge IDs containing punctuation and arrow separators", () => {

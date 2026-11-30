@@ -11,7 +11,11 @@ function manifest(value: unknown = INFO) {
 
 function setup() {
   const clock = new Clock();
-  const calls: { url: string; init?: RequestInit; response: ReturnType<typeof deferred<Response>> }[] = [];
+  const calls: {
+    url: string;
+    init?: RequestInit;
+    response: ReturnType<typeof deferred<Response>>;
+  }[] = [];
   const fetcher: typeof fetch = (input, init) => {
     const response = deferred<Response>();
     calls.push({ url: String(input), init, response });
@@ -111,7 +115,11 @@ describe("engine manifest discovery", () => {
   it("times out a response whose body stops producing data", async () => {
     const { catalog, calls, clock } = setup();
     let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+    });
     const pending = catalog.load(BASE);
     calls[0]?.response.resolve(new Response(body));
     await flush();
@@ -190,7 +198,14 @@ describe("engine manifest discovery", () => {
 
   it("retains the existing engine metadata format while bounding version length", () => {
     expect(isInfo({ version: "1.2.3-beta.4", bytes: 123 })).toBe(true);
-    for (const invalid of [null, [], { ...INFO, bytes: 0 }, { ...INFO, bytes: 1.5 }, { ...INFO, bytes: Infinity }, { ...INFO, version: `1.2.3-${"a".repeat(129)}` }]) {
+    for (const invalid of [
+      null,
+      [],
+      { ...INFO, bytes: 0 },
+      { ...INFO, bytes: 1.5 },
+      { ...INFO, bytes: Infinity },
+      { ...INFO, version: `1.2.3-${"a".repeat(129)}` },
+    ]) {
       expect(isInfo(invalid)).toBe(false);
     }
   });

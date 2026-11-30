@@ -86,7 +86,9 @@ export class EngineCatalog {
     // Publish the pending promise before invoking fetch, even if a mock or
     // embedding environment invokes another load synchronously from fetch.
     let resolve: (value: EngineInfo | null) => void = () => undefined;
-    const pending = new Promise<EngineInfo | null>((done) => { resolve = done; });
+    const pending = new Promise<EngineInfo | null>((done) => {
+      resolve = done;
+    });
     entry.pending = pending;
     let settled = false;
     let timer: number | null = null;

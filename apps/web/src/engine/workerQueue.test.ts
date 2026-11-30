@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { EngineRequest } from "./protocol";
 import { Clock, flush } from "../lib/controllerTestSupport";
-import { CancelledError, parseWorkerProgress, WorkerQueue, type WorkerPort, type WorkerQueueOptions } from "./workerQueue";
+import {
+  CancelledError,
+  parseWorkerProgress,
+  WorkerQueue,
+  type WorkerPort,
+  type WorkerQueueOptions,
+} from "./workerQueue";
 
 class FakeWorker implements WorkerPort {
   onmessage: WorkerPort["onmessage"] = null;
@@ -16,9 +22,13 @@ class FakeWorker implements WorkerPort {
     this.sent.push(message);
   }
 
-  terminate(): void { this.terminated = true; }
+  terminate(): void {
+    this.terminated = true;
+  }
 
-  deliver(data: unknown): void { this.onmessage?.({ data } as MessageEvent<unknown>); }
+  deliver(data: unknown): void {
+    this.onmessage?.({ data } as MessageEvent<unknown>);
+  }
 
   done(output = "{}", id = this.sent.at(-1)?.id): void {
     this.deliver({ id, kind: "done", output, size: new TextEncoder().encode(output).length });
@@ -30,16 +40,34 @@ class FakeWorker implements WorkerPort {
 }
 
 const wasm = "https://example.invalid/engine.wasm";
-const scan = { kind: "analyze-folder" as const, name: "repo", files: [], profile: "quick" as const };
-const report = { kind: "report", artifact: "{}", format: "html", theme: "dark", privacy: "local" } as const;
+const scan = {
+  kind: "analyze-folder" as const,
+  name: "repo",
+  files: [],
+  profile: "quick" as const,
+};
+const report = {
+  kind: "report",
+  artifact: "{}",
+  format: "html",
+  theme: "dark",
+  privacy: "local",
+} as const;
 const png = { kind: "card", artifact: "{}", dark: true, png: true } as const;
 
 function setup(overrides: Partial<WorkerQueueOptions> = {}) {
   const clock = new Clock();
   const workers: FakeWorker[] = [];
   const queue = new WorkerQueue({
-    clock, capacity: 3, inactivityMs: 100, maxRuntimeMs: 300,
-    create: () => { const worker = new FakeWorker(); workers.push(worker); return worker; },
+    clock,
+    capacity: 3,
+    inactivityMs: 100,
+    maxRuntimeMs: 300,
+    create: () => {
+      const worker = new FakeWorker();
+      workers.push(worker);
+      return worker;
+    },
     ...overrides,
   });
   const last = () => workers.at(-1)!;
@@ -47,7 +75,12 @@ function setup(overrides: Partial<WorkerQueueOptions> = {}) {
 }
 
 async function rejected<T>(promise: Promise<T>): Promise<Error> {
-  try { await promise; } catch (reason) { if (reason instanceof Error) return reason; throw reason; }
+  try {
+    await promise;
+  } catch (reason) {
+    if (reason instanceof Error) return reason;
+    throw reason;
+  }
   throw new Error("Expected failure");
 }
 
@@ -140,7 +173,12 @@ describe("single-flight browser worker queue", () => {
   it("recovers from a worker constructor failure", async () => {
     const worker = new FakeWorker();
     let attempts = 0;
-    const { queue, clock } = setup({ create: () => { if (++attempts === 1) throw new Error("worker blocked"); return worker; } });
+    const { queue, clock } = setup({
+      create: () => {
+        if (++attempts === 1) throw new Error("worker blocked");
+        return worker;
+      },
+    });
     expect((await rejected(queue.request(scan, wasm).result)).message).toBe("worker blocked");
     expect(clock.pending).toBe(0);
     const next = queue.request(scan, wasm);
@@ -154,7 +192,7 @@ describe("single-flight browser worker queue", () => {
     broken.failPost = new Error("Cannot clone file");
     const healthy = new FakeWorker();
     let attempts = 0;
-    const { queue, clock } = setup({ create: () => ++attempts === 1 ? broken : healthy });
+    const { queue, clock } = setup({ create: () => (++attempts === 1 ? broken : healthy) });
     expect((await rejected(queue.request(scan, wasm).result)).message).toBe("Cannot clone file");
     expect(broken.terminated).toBe(true);
     expect(clock.pending).toBe(0);
@@ -231,7 +269,12 @@ describe("single-flight browser worker queue", () => {
     const valid = queue.request(scan, wasm);
     last().done("日本語😀");
     expect((await valid.result).output).toBe("日本語😀");
-    for (const [output, size] of [["long", 2], ["a", 100], ["x", -1], [new Uint8Array([1]), 1]]) {
+    for (const [output, size] of [
+      ["long", 2],
+      ["a", 100],
+      ["x", -1],
+      [new Uint8Array([1]), 1],
+    ]) {
       const invalid = queue.request(scan, wasm);
       last().deliver({ id: last().sent.at(-1)?.id, kind: "done", output, size });
       expect((await rejected(invalid.result)).message).toContain("invalid result");
@@ -248,8 +291,15 @@ describe("single-flight browser worker queue", () => {
   it("does not lose terminal results when progress subscribers throw", async () => {
     const { queue, last } = setup();
     let count = 0;
-    const task = queue.request(scan, wasm, () => { count++; throw new Error("UI failed"); });
-    last().deliver({ id: last().sent.at(-1)?.id, kind: "progress", progress: { event: "files", done: 1, total: 2 } });
+    const task = queue.request(scan, wasm, () => {
+      count++;
+      throw new Error("UI failed");
+    });
+    last().deliver({
+      id: last().sent.at(-1)?.id,
+      kind: "progress",
+      progress: { event: "files", done: 1, total: 2 },
+    });
     last().done();
     await task.result;
     expect(count).toBe(1);
@@ -278,7 +328,11 @@ describe("single-flight browser worker queue", () => {
     const failure = rejected(task.result);
     for (let step = 0; step < 3; step++) {
       await clock.advance(80);
-      last().deliver({ id: last().sent.at(-1)?.id, kind: "progress", progress: { event: "files", done: step, total: 4 } });
+      last().deliver({
+        id: last().sent.at(-1)?.id,
+        kind: "progress",
+        progress: { event: "files", done: step, total: 4 },
+      });
     }
     await clock.advance(10);
     expect((await failure).message).toContain("maximum runtime");
@@ -299,9 +353,28 @@ describe("single-flight browser worker queue", () => {
   });
 
   it("validates every supported progress shape", () => {
-    expect(parseWorkerProgress({ event: "stage", stage: "scan", status: "completed", milliseconds: 0 })).toEqual({ event: "stage", stage: "scan", status: "completed", milliseconds: 0 });
-    expect(parseWorkerProgress({ event: "files", done: 0, total: 0 })).toEqual({ event: "files", done: 0, total: 0 });
-    expect(parseWorkerProgress({ event: "message", text: "working" })).toEqual({ event: "message", text: "working" });
-    for (const value of [null, [], {}, { event: "files", done: 3, total: 2 }, { event: "files", done: 0.5, total: 2 }, { event: "stage", stage: "", status: "started" }, { event: "stage", stage: "scan", status: "completed", milliseconds: NaN }, { event: "message", text: "x".repeat(16385) }]) expect(parseWorkerProgress(value)).toBeNull();
+    expect(
+      parseWorkerProgress({ event: "stage", stage: "scan", status: "completed", milliseconds: 0 }),
+    ).toEqual({ event: "stage", stage: "scan", status: "completed", milliseconds: 0 });
+    expect(parseWorkerProgress({ event: "files", done: 0, total: 0 })).toEqual({
+      event: "files",
+      done: 0,
+      total: 0,
+    });
+    expect(parseWorkerProgress({ event: "message", text: "working" })).toEqual({
+      event: "message",
+      text: "working",
+    });
+    for (const value of [
+      null,
+      [],
+      {},
+      { event: "files", done: 3, total: 2 },
+      { event: "files", done: 0.5, total: 2 },
+      { event: "stage", stage: "", status: "started" },
+      { event: "stage", stage: "scan", status: "completed", milliseconds: NaN },
+      { event: "message", text: "x".repeat(16385) },
+    ])
+      expect(parseWorkerProgress(value)).toBeNull();
   });
 });

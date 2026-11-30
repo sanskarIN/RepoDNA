@@ -77,7 +77,13 @@ export function parseWorkerProgress(value: unknown): ProgressEvent | null {
   if (!object(value)) return null;
   switch (value.event) {
     case "stage":
-      if (!boundedText(value.stage, 256) || !value.stage || !boundedText(value.status, 64) || !value.status) return null;
+      if (
+        !boundedText(value.stage, 256) ||
+        !value.stage ||
+        !boundedText(value.status, 64) ||
+        !value.status
+      )
+        return null;
       if (value.milliseconds !== undefined && !count(value.milliseconds)) return null;
       return {
         event: "stage",
@@ -104,7 +110,12 @@ function readOutput(value: Record<string, unknown>, body: WorkerBody): WorkerOut
   const { output, size } = value;
   if (!count(size)) return null;
   if (expectsImage(body)) {
-    if (!(output instanceof Uint8Array) || !(output.buffer instanceof ArrayBuffer) || output.byteLength !== size) return null;
+    if (
+      !(output instanceof Uint8Array) ||
+      !(output.buffer instanceof ArrayBuffer) ||
+      output.byteLength !== size
+    )
+      return null;
     // Reject SharedArrayBuffer-backed views and normalize to the wire type.
     return { output: output as Extract<WorkerOutput["output"], Uint8Array>, size };
   }
@@ -115,7 +126,8 @@ function readOutput(value: Record<string, unknown>, body: WorkerBody): WorkerOut
 }
 
 function validatePositive(value: number, label: string): void {
-  if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError(`${label} must be a positive integer.`);
+  if (!Number.isSafeInteger(value) || value <= 0)
+    throw new RangeError(`${label} must be a positive integer.`);
 }
 
 /**
@@ -150,10 +162,20 @@ export class WorkerQueue {
     return this.queued.length + Number(this.active !== null);
   }
 
-  request(body: WorkerBody, wasm: string, progress?: (event: ProgressEvent) => void): WorkerTask<WorkerOutput> {
+  request(
+    body: WorkerBody,
+    wasm: string,
+    progress?: (event: ProgressEvent) => void,
+  ): WorkerTask<WorkerOutput> {
     if (this.closed || this.pending >= this.capacity) {
       return {
-        result: Promise.reject(new Error(this.closed ? "The analysis worker is closed." : "Too many browser analysis requests. Try again after another finishes.")),
+        result: Promise.reject(
+          new Error(
+            this.closed
+              ? "The analysis worker is closed."
+              : "Too many browser analysis requests. Try again after another finishes.",
+          ),
+        ),
         cancel() {},
       };
     }
@@ -164,7 +186,12 @@ export class WorkerQueue {
       this.queued.push(request);
     });
     this.pump();
-    return { result, cancel: () => { if (request) this.cancel(request); } };
+    return {
+      result,
+      cancel: () => {
+        if (request) this.cancel(request);
+      },
+    };
   }
 
   private cancel(request: Queued): void {
@@ -189,7 +216,8 @@ export class WorkerQueue {
   private resetInactivity(request: Queued): void {
     if (request.inactivity !== null) this.clock.clear(request.inactivity);
     request.inactivity = this.clock.set(() => {
-      if (this.active === request) this.failActive(new Error("The browser analysis worker stopped reporting progress."), true);
+      if (this.active === request)
+        this.failActive(new Error("The browser analysis worker stopped reporting progress."), true);
     }, this.inactivityMs);
   }
 
@@ -213,10 +241,18 @@ export class WorkerQueue {
     };
     worker.onerror = (event) => {
       event.preventDefault();
-      if (this.worker === worker) this.failActive(new Error(event.message || "RepoDNA's analysis program stopped unexpectedly."), true);
+      if (this.worker === worker)
+        this.failActive(
+          new Error(event.message || "RepoDNA's analysis program stopped unexpectedly."),
+          true,
+        );
     };
     worker.onmessageerror = () => {
-      if (this.worker === worker) this.failActive(new WorkerProtocolError("The analysis worker returned an unreadable message."), true);
+      if (this.worker === worker)
+        this.failActive(
+          new WorkerProtocolError("The analysis worker returned an unreadable message."),
+          true,
+        );
     };
     return worker;
   }
@@ -232,9 +268,17 @@ export class WorkerQueue {
           const worker = this.port();
           this.resetInactivity(request);
           request.runtime = this.clock.set(() => {
-            if (this.active === request) this.failActive(new Error("The browser analysis exceeded its maximum runtime."), true);
+            if (this.active === request)
+              this.failActive(
+                new Error("The browser analysis exceeded its maximum runtime."),
+                true,
+              );
           }, this.maxRuntimeMs);
-          worker.postMessage({ ...request.body, id: request.id, wasm: request.wasm } as EngineRequest);
+          worker.postMessage({
+            ...request.body,
+            id: request.id,
+            wasm: request.wasm,
+          } as EngineRequest);
         } catch (reason) {
           if (this.active === request) this.failActive(new Error(errorMessage(reason)), true);
         }
@@ -261,7 +305,10 @@ export class WorkerQueue {
     if (value.kind === "done") {
       const output = readOutput(value, request.body);
       if (!output) {
-        this.failActive(new WorkerProtocolError("The analysis worker returned an invalid result."), true);
+        this.failActive(
+          new WorkerProtocolError("The analysis worker returned an invalid result."),
+          true,
+        );
         return;
       }
       this.active = null;
@@ -274,7 +321,10 @@ export class WorkerQueue {
       this.failActive(new Error(value.message || "The browser analysis failed."), false);
       return;
     }
-    this.failActive(new WorkerProtocolError("The analysis worker returned an unknown response."), true);
+    this.failActive(
+      new WorkerProtocolError("The analysis worker returned an unknown response."),
+      true,
+    );
   }
 
   private failActive(error: Error, reset: boolean): void {
