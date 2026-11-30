@@ -105,6 +105,33 @@ describe("repository identity evidence", () => {
     }
   });
 
+  it("treats exact hosted domains differently from prefix and suffix lookalikes", () => {
+    const trusted = remoteIdentity("https://github.com/Owner/Repo");
+    expect(trusted).toBe("github.com/owner/repo");
+    for (const input of [
+      "https://github.com.evil.invalid/Owner/Repo",
+      "https://evilgithub.com/Owner/Repo",
+      "https://github.com.evil.invalid/owner/repo/extra",
+      "git@github.com.evil.invalid:Owner/Repo",
+      "ssh://git@github.com.evil.invalid/Owner/Repo",
+      "https://www.github.com.evil.invalid/Owner/Repo",
+      "https://github.com@evil.invalid/Owner/Repo",
+      "https://evil.invalid/github.com/Owner/Repo",
+    ]) {
+      const identity = remoteIdentity(input);
+      expect(identity).not.toBe(trusted);
+      expect(identity?.startsWith("github.com/")).not.toBe(true);
+      const known = artifact("known");
+      const unknown = artifact("unknown");
+      remote(known, "https://github.com/Owner/Repo");
+      remote(unknown, input);
+      expect(repositoryRelation(known, unknown).relation).toBe("unknown");
+    }
+    expect(remoteIdentity("https://github.com/Owner/Repo/extra")).toBeNull();
+    expect(remoteIdentity("https://bitbucket.org/team/repo/extra")).toBeNull();
+    expect(remoteIdentity("https://codeberg.org/team/repo/extra")).toBeNull();
+  });
+
   it("does not conflate custom SSH paths, ports, or case-sensitive providers", () => {
     expect(remoteIdentity("https://example.org/team/repo")).not.toBe(
       remoteIdentity("git@example.org:team/repo"),

@@ -59,7 +59,12 @@ export function remoteIdentity(remote: string): string | null {
   if (/[\\%?#\s]/.test(path)) return null;
   const parts = path.replace(/^\/+|\/+$/g, "").split("/");
   if (parts.length < 2 || parts.some((part) => !part || part === "." || part === "..")) return null;
-  if (["github.com", "bitbucket.org", "codeberg.org"].includes(host) && parts.length !== 2)
+  // An exact parsed hostname match is required. Substring matching here would
+  // mistake an attacker-controlled lookalike for a recognized hosting service.
+  if (
+    (host === "github.com" || host === "bitbucket.org" || host === "codeberg.org") &&
+    parts.length !== 2
+  )
     return null;
   const joined = parts.join("/");
   const normalized =
