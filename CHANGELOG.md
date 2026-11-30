@@ -6,13 +6,27 @@ All notable changes to RepoDNA are documented in this file. The format is based 
 
 ## [Unreleased]
 
-These entries describe feature and hardening development on `main` after
-v1.5.0. They are **not automatically included** in the separately published
-[v1.5.1](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.1) and
-[v1.5.2](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.2)
-maintenance patches from isolated release sources. Some Git safety changes
-overlap because they were backported into the patch series; newer branch,
-tag and commit analysis and counts-only exports remain development-only.
+Changes after the v1.6.0 feature candidate will be documented here.
+
+## [1.6.0] - 2026-12-01
+
+RepoDNA v1.6.0 is the feature-release candidate based on mainline development.
+It adds broader repository intelligence while preserving selected fixes from
+the separately published v1.5.x maintenance releases. The final release still
+requires passing the exact-source release qualification checks and maintainer approval.
+
+### Feature highlights
+
+- Compare stored analyses with explicit coverage and uncertainty, export comparison data,
+  and review historical trends without implying evidence that the artifacts do not contain.
+- Validate artifact shape and consistency locally and give actionable integrity diagnostics.
+- Discover remote branches and tags, analyze selected Git revisions, and recover
+  interrupted native analysis jobs without uploading repository content.
+- Harden browser folder analysis, bounded work queues, local API transport,
+  report-generation lifecycles, and privacy-safe exports.
+- Preserve browser recent-analysis storage, retention, and restore behavior
+  from the published v1.5.5 maintenance line.
+
 
 ### Added
 
@@ -36,7 +50,7 @@ tag and commit analysis and counts-only exports remain development-only.
   GitHub folder links with hidden directories such as `.github` and
   percent-encoded spaces are supported without weakening explicit Git ref
   validation; traversal and control characters remain rejected.
-  Development-only; not in v1.5.1 or v1.5.2 maintenance installers.
+  Included in this feature candidate, but not in v1.5.1 or v1.5.2 maintenance installers.
 
 - Show the checked-out Git branch in the Overview and History views when
   available, distinguishing the analyzed checkout from the remote default (#228).
@@ -71,10 +85,8 @@ tag and commit analysis and counts-only exports remain development-only.
   normalization denominator (#311).
 
 - Patch the desktop dependency lockfile to `url` 2.5.9 and
-  `form_urlencoded` 1.2.3 for RUSTSEC-2026-0592 (#296). This is a
-  development-branch correction; **the v1.5.2 desktop source still locks
-  `url` 2.5.8** and its published installers have not been rebuilt. A separately
-  approved maintenance version is required to distribute the patch.
+  `form_urlencoded` 1.2.3 for RUSTSEC-2026-0592 (#296). Older v1.5.2
+  binaries are unaffected by this source update.
 
 - Reject percent-encoded Git remote hostnames rather than relying on their
   undecoded spelling when applying private-host checks. Repository path
