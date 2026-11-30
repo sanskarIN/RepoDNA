@@ -47,7 +47,7 @@ on a feature branch is **not** a public Pages deployment.
 
 The deployment action's logs confirm the published commit and resulting URL.
 The site does not automatically reflect unmerged feature-branch changes.
-RepoDNA v1.5.5 is the latest published stable patch; the hosted site may show
+At the November 30, 2026 checkpoint, v1.5.5 was the latest stable patch; the hosted site may show
 **later** features merged to `main` before they appear in a future tagged
 desktop installer or CLI release. Compare against the
 [review and release status guide](reviewing-changes.md), not only the package

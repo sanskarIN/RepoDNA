@@ -17,11 +17,11 @@ the browser, and an official GitHub Action runs RepoDNA in workflows.
 
 ## After v1.5.5 — feature-release qualification
 
-**Latest published stable:** [v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5),
-published November 28, 2026 from the isolated maintenance line. It improves
-recent-analysis persistence, recovery and cancellation, without shipping the
-newer remote-revision and comparison features still being qualified for v1.6.0.
-See the [v1.5.5 release notes](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5).
+**November 30, 2026 checkpoint:** [v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5)
+was the most recent published maintenance version. It improved recent-analysis
+persistence, recovery, and cancellation. The wider remote-revision and
+comparison features were being qualified separately for v1.6.0.
+For the current stable, use the [latest releases page](https://github.com/sanskarIN/RepoDNA/releases/latest).
 
 RepoDNA **v1.5.0 was published as a stable release on November 6, 2026**.
 See the [stable release](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.0)
@@ -30,11 +30,11 @@ saved analysis history, reviewed findings export previews, more deterministic
 CI baseline comparisons, and stronger release inventory checks. The Windows
 desktop publisher is `RepoDNA`.
 
-Development after the latest stable release continues in separately tested
-PRs; changes on `main` are not automatically part of an existing stable
-binary. The v1.6.0 feature candidate targets December 1, 2026, conditional on
-exact-source CI, security checks, reproducible trial assets, manual Windows QA,
-and maintainer approval. The candidate is **not** a published stable release.
+Feature changes on `main` are not automatically included in the most
+recent published binary. At the November 30 checkpoint, v1.6.0 targeted
+December 1, 2026, conditional on exact-source CI, security checks,
+reproducible trial assets, Windows QA, and maintainer approval. Publication
+status must always be verified against the [release list](https://github.com/sanskarIN/RepoDNA/releases).
 The [qualification checklist](packaging/release/next-stable-checklist.md)
 records the remaining gates.
 

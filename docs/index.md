@@ -10,12 +10,11 @@ This documentation is published at
 and is in the [`docs` folder](https://github.com/sanskarIN/RepoDNA/tree/main/docs) of the
 repository.
 
-**Latest published stable release:** [RepoDNA v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5),
-published on **November 28, 2026**. This maintenance update improves browser
-recent-analysis persistence, restore and cancellation. Download its 15 platform
-packages, verify them against `SHA256SUMS.txt`, and follow the
-[installation guide](installation.md). The v1.6.0 feature candidate is still
-under qualification and is not yet a published release.
+**Current stable release:** [latest RepoDNA release on GitHub](https://github.com/sanskarIN/RepoDNA/releases/latest).
+At the **November 30, 2026 checkpoint**, v1.5.5 was the published maintenance
+release and v1.6.0 was being qualified as a feature release. Download the
+latest available platform packages, verify them against `SHA256SUMS.txt`,
+and follow the [installation guide](installation.md).
 
 ## Start here
 

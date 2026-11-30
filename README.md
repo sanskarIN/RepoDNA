@@ -33,13 +33,13 @@ sends nothing anywhere unless you ask it to.
 
 ## Release status
 
-**Latest published stable:** [v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5), published **November 28, 2026**.
-This maintenance release improves browser recent-analysis retention, restoration,
-concurrent saves, and cancellation handling; it builds on the separate v1.5.x
-maintenance line. Download its verified desktop installers and CLI archives from
-[the v1.5.5 release](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5).
-A broader **v1.6.0 feature-release candidate** is being qualified separately and
-has not yet been published; the GitHub Pages build may be ahead of the binaries.
+**Current stable downloads:** [latest published RepoDNA release](https://github.com/sanskarIN/RepoDNA/releases/latest).
+At the November 30, 2026 release-preparation checkpoint, v1.5.5 was the
+published maintenance release; it improved recent-analysis retention,
+restoration, concurrent saves, and cancellation handling. See its
+[versioned release record](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5).
+The v1.6.0 feature work was qualified separately for December 1; check the
+latest-release link before assuming a particular version has been published.
 The hosted GitHub Pages interface can update independently of tagged binaries.
 
 ## Contents
@@ -626,11 +626,10 @@ public issues.
 
 ## Roadmap
 
-**v1.5.5 is the latest published stable patch**, focusing on reliable browser
-recent-analysis storage and recovery, while v1.6.0 adds broader repository
-intelligence on a separately tested feature-release candidate.
-See the [v1.5.5 release](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5),
-[changelog](CHANGELOG.md), and [version boundary](docs/reviewing-changes.md).
+The v1.5.5 maintenance line improved browser recent-analysis storage and
+recovery. v1.6.0 adds broader repository intelligence; confirm that it has
+been published on the [latest releases page](https://github.com/sanskarIN/RepoDNA/releases/latest).
+See the [changelog](CHANGELOG.md) and [version boundary](docs/reviewing-changes.md).
 Longer-term work includes lexical analysis for more languages, deeper import
 resolution, package-manager distribution such as Homebrew and Scoop, and editor
 integrations. See the [review guide](docs/reviewing-changes.md). The [roadmap](ROADMAP.md) lists what is planned

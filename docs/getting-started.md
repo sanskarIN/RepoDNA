@@ -127,8 +127,11 @@ reason = "Intentional fake credentials used by tests"
 See the [example workflow](../examples/ci/repodna.yml). For a baseline-versus-PR
 comparison, including structured impact JSON and per-file module mapping
 first shipped in v1.5.0, see [reviewing changes](reviewing-changes.md).
-The published stable CLI and action are **[v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5)**;
-subsequent changes on `main` may not yet be included in release downloads.
+The v1.5.5 CLI and action remain available as a
+[versioned stable release](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5);
+use the [latest releases page](https://github.com/sanskarIN/RepoDNA/releases/latest)
+to find the current stable. Changes on `main` are not included in a binary
+until a release is published.
 
 ## Next steps
 

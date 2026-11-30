@@ -4,14 +4,14 @@ RepoDNA has two complementary review workflows: **baseline impact in the CLI**
 and **filtered findings exports in the web interface**. Neither workflow is a
 security audit, proof of causality, or a substitute for reading the actual diff.
 
-> **Latest published stable (2026-11-28):** [RepoDNA v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5)
+> **Stable at the 2026-11-30 checkpoint:** [RepoDNA v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5)
 > improves recent-analysis persistence, cleanup, and cross-tab retention handling.
 > It includes earlier Git remote URL validation fixes and the CI `fileOwners`
 > field and local Findings-export review first shipped in v1.5.0 (PRs
 > [#198](https://github.com/sanskarIN/RepoDNA/pull/198) and
 > [#195](https://github.com/sanskarIN/RepoDNA/pull/195)).
 > The hosted application may deploy newer `main` features independently;
-> the v1.6.0 feature candidate is **not** yet a published desktop/CLI release.
+> the v1.6.0 feature candidate was not yet a published desktop/CLI release at that checkpoint.
 
 ## 1. Build a comparable baseline
 
@@ -139,10 +139,11 @@ For exporting and sharing see [web](web.md), [reports](reports.md), and
 
 ## 5. Release and research status
 
-**v1.5.5 is the latest published stable patch.** See its
-[GitHub release](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5),
-[release history](../CHANGELOG.md), and the [roadmap](../ROADMAP.md).
-The v1.6.0 feature release remains under qualification, not publication.
+**The latest stable release** is listed on the
+[GitHub releases page](https://github.com/sanskarIN/RepoDNA/releases/latest).
+The v1.5.5 maintenance version shipped browser-retention fixes; the
+v1.6.0 feature candidate was qualified separately ahead of December 1, 2026.
+See the [release history](../CHANGELOG.md) and the [roadmap](../ROADMAP.md).
 The v1.5.0 feature release remains documented in the
 [historical qualification record](../packaging/release/v1.5.0-checklist.md).
 Local native explanations are extractive; the optional trained ranker is not a
