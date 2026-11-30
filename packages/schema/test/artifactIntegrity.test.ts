@@ -8,7 +8,12 @@ import {
 } from "../src/artifactIntegrity";
 
 async function rejected(promise: Promise<unknown>): Promise<Error> {
-  try { await promise; } catch (reason) { if (reason instanceof Error) return reason; throw reason; }
+  try {
+    await promise;
+  } catch (reason) {
+    if (reason instanceof Error) return reason;
+    throw reason;
+  }
   throw new Error("Expected rejection");
 }
 
@@ -43,7 +48,13 @@ describe("checked-in RepoDNA artifact schema integration", () => {
 
   it("checks file limits before asking the browser to read the file", async () => {
     let reads = 0;
-    const file = { size: MAX_INTEGRITY_FILE_BYTES + 1, text: async () => { reads++; return "{}"; } } as Blob;
+    const file = {
+      size: MAX_INTEGRITY_FILE_BYTES + 1,
+      text: async () => {
+        reads++;
+        return "{}";
+      },
+    } as Blob;
     expect((await rejected(inspectArtifactFile(file))).message).toContain("64 MiB");
     expect(reads).toBe(0);
   });
@@ -51,7 +62,13 @@ describe("checked-in RepoDNA artifact schema integration", () => {
   it("supports cancellation while a local file read is pending", async () => {
     const controller = new AbortController();
     let deliver: (text: string) => void = () => undefined;
-    const file = { size: 10, text: () => new Promise<string>((resolve) => { deliver = resolve; }) } as Blob;
+    const file = {
+      size: 10,
+      text: () =>
+        new Promise<string>((resolve) => {
+          deliver = resolve;
+        }),
+    } as Blob;
     const task = inspectArtifactFile(file, { signal: controller.signal });
     controller.abort();
     deliver("{}");
@@ -59,7 +76,9 @@ describe("checked-in RepoDNA artifact schema integration", () => {
   });
 
   it("exports diagnostic-only JSON with a stable report format", async () => {
-    const result = await inspectArtifactFile(new Blob([JSON.stringify({ schemaVersion: "1.0", identity: { name: "sensitive-project" } })]));
+    const result = await inspectArtifactFile(
+      new Blob([JSON.stringify({ schemaVersion: "1.0", identity: { name: "sensitive-project" } })]),
+    );
     const json = integrityReportJson(result);
     expect(JSON.parse(json).reportFormat).toBe("repodna-artifact-integrity-1");
     expect(JSON.parse(json).checkedAgainst).toBe("1.0");

@@ -75,10 +75,33 @@ export class UnsupportedShapeSchema extends Error {
   override name = "UnsupportedShapeSchema";
 }
 
-const TYPES = new Set<SchemaType>(["null", "boolean", "object", "array", "number", "integer", "string"]);
+const TYPES = new Set<SchemaType>([
+  "null",
+  "boolean",
+  "object",
+  "array",
+  "number",
+  "integer",
+  "string",
+]);
 const KEYWORDS = new Set([
-  "$schema", "$id", "$defs", "$ref", "title", "description", "default", "type", "properties",
-  "required", "additionalProperties", "items", "oneOf", "anyOf", "const", "minimum", "format",
+  "$schema",
+  "$id",
+  "$defs",
+  "$ref",
+  "title",
+  "description",
+  "default",
+  "type",
+  "properties",
+  "required",
+  "additionalProperties",
+  "items",
+  "oneOf",
+  "anyOf",
+  "const",
+  "minimum",
+  "format",
 ]);
 const FORMATS = new Set(["date-time", "uint64", "uint32", "int64", "int32", "double"]);
 
@@ -103,16 +126,22 @@ function child(path: string, key: string | number): string {
 /** Resolve only bundled document-local references; never fetch remote schemas. */
 function resolveRef(root: ShapeSchema, reference: string): ShapeSchema {
   if (reference === "#") return root;
-  if (!reference.startsWith("#/")) throw new UnsupportedShapeSchema("External schema references are not supported.");
+  if (!reference.startsWith("#/"))
+    throw new UnsupportedShapeSchema("External schema references are not supported.");
   let target: unknown = root;
   for (const encoded of reference.slice(2).split("/")) {
     let key: string;
-    try { key = decodeURIComponent(encoded).replaceAll("~1", "/").replaceAll("~0", "~"); }
-    catch { throw new UnsupportedShapeSchema("Malformed local schema reference."); }
-    if (!record(target) || !own(target, key)) throw new UnsupportedShapeSchema("Unresolved local schema reference.");
+    try {
+      key = decodeURIComponent(encoded).replaceAll("~1", "/").replaceAll("~0", "~");
+    } catch {
+      throw new UnsupportedShapeSchema("Malformed local schema reference.");
+    }
+    if (!record(target) || !own(target, key))
+      throw new UnsupportedShapeSchema("Unresolved local schema reference.");
     target = target[key];
   }
-  if (typeof target !== "boolean" && !record(target)) throw new UnsupportedShapeSchema("Reference does not point to a schema.");
+  if (typeof target !== "boolean" && !record(target))
+    throw new UnsupportedShapeSchema("Reference does not point to a schema.");
   return target as ShapeSchema;
 }
 
@@ -131,39 +160,54 @@ export function compileShape(root: ShapeSchema): CompiledShape {
   while (stack.length) {
     const schema = stack.pop()!;
     if (typeof schema === "boolean") continue;
-    if (!schema || typeof schema !== "object" || Array.isArray(schema)) throw new UnsupportedShapeSchema("Expected a schema object or boolean.");
+    if (!schema || typeof schema !== "object" || Array.isArray(schema))
+      throw new UnsupportedShapeSchema("Expected a schema object or boolean.");
     if (visited.has(schema)) continue;
     visited.add(schema);
-    if (visited.size > 100_000) throw new UnsupportedShapeSchema("The schema exceeds the compilation budget.");
+    if (visited.size > 100_000)
+      throw new UnsupportedShapeSchema("The schema exceeds the compilation budget.");
     for (const key of Object.keys(schema)) {
-      if (!KEYWORDS.has(key)) throw new UnsupportedShapeSchema(`Unsupported schema keyword: ${key}.`);
+      if (!KEYWORDS.has(key))
+        throw new UnsupportedShapeSchema(`Unsupported schema keyword: ${key}.`);
     }
     if (schema.type !== undefined) {
       const values = Array.isArray(schema.type) ? schema.type : [schema.type];
-      if (!values.length || new Set(values).size !== values.length || values.some((type) => !TYPES.has(type))) {
+      if (
+        !values.length ||
+        new Set(values).size !== values.length ||
+        values.some((type) => !TYPES.has(type))
+      ) {
         throw new UnsupportedShapeSchema("Invalid schema type declaration.");
       }
     }
-    if (schema.format !== undefined && !FORMATS.has(schema.format)) throw new UnsupportedShapeSchema("Unsupported schema format.");
-    if (schema.minimum !== undefined && !Number.isFinite(schema.minimum)) throw new UnsupportedShapeSchema("Invalid minimum.");
-    if (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.some((key) => typeof key !== "string"))) {
+    if (schema.format !== undefined && !FORMATS.has(schema.format))
+      throw new UnsupportedShapeSchema("Unsupported schema format.");
+    if (schema.minimum !== undefined && !Number.isFinite(schema.minimum))
+      throw new UnsupportedShapeSchema("Invalid minimum.");
+    if (
+      schema.required !== undefined &&
+      (!Array.isArray(schema.required) || schema.required.some((key) => typeof key !== "string"))
+    ) {
       throw new UnsupportedShapeSchema("Invalid required properties.");
     }
     if (schema.$ref !== undefined) {
-      if (typeof schema.$ref !== "string") throw new UnsupportedShapeSchema("Invalid local schema reference.");
+      if (typeof schema.$ref !== "string")
+        throw new UnsupportedShapeSchema("Invalid local schema reference.");
       const target = resolveRef(root, schema.$ref);
       references.set(schema.$ref, target);
       stack.push(target);
     }
     for (const map of [schema.properties, schema.$defs]) {
       if (map !== undefined) {
-        if (!map || typeof map !== "object" || Array.isArray(map)) throw new UnsupportedShapeSchema("Invalid schema properties or definitions.");
+        if (!map || typeof map !== "object" || Array.isArray(map))
+          throw new UnsupportedShapeSchema("Invalid schema properties or definitions.");
         stack.push(...Object.values(map));
       }
     }
     for (const list of [schema.oneOf, schema.anyOf]) {
       if (list !== undefined) {
-        if (!Array.isArray(list) || !list.length) throw new UnsupportedShapeSchema("Empty or invalid schema union.");
+        if (!Array.isArray(list) || !list.length)
+          throw new UnsupportedShapeSchema("Empty or invalid schema union.");
         stack.push(...list);
       }
     }
@@ -175,34 +219,50 @@ export function compileShape(root: ShapeSchema): CompiledShape {
 
 function matchesType(value: unknown, type: SchemaType): boolean {
   switch (type) {
-    case "null": return value === null;
-    case "boolean": return typeof value === "boolean";
-    case "string": return typeof value === "string";
-    case "object": return record(value);
-    case "array": return Array.isArray(value);
-    case "number": return typeof value === "number" && Number.isFinite(value);
-    case "integer": return typeof value === "number" && Number.isInteger(value);
+    case "null":
+      return value === null;
+    case "boolean":
+      return typeof value === "boolean";
+    case "string":
+      return typeof value === "string";
+    case "object":
+      return record(value);
+    case "array":
+      return Array.isArray(value);
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value);
   }
 }
 
 function sameConstant(a: unknown, b: unknown): boolean {
   // The generated schema uses scalar constants for discriminators and enum values.
   if (a === b) return true;
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, index) => sameConstant(item, b[index]));
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((item, index) => sameConstant(item, b[index]));
   if (record(a) && record(b)) {
     const keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every((key) => own(b, key) && sameConstant(a[key], b[key]));
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => own(b, key) && sameConstant(a[key], b[key]))
+    );
   }
   return false;
 }
 
-function leap(year: number): boolean { return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0); }
+function leap(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
 
 /** RFC 3339 lexical/calendar check, including fractional seconds and UTC offsets.
  * Leap-second notation is permitted; this is not a historical leap-second table.
  */
 export function validTimestamp(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/.exec(value);
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/.exec(
+      value,
+    );
   if (!match) return false;
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -211,9 +271,16 @@ export function validTimestamp(value: string): boolean {
   const minute = Number(match[5]);
   const second = Number(match[6]);
   const days = [31, leap(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1]! &&
-    hour <= 23 && minute <= 59 && second <= 60 &&
-    (!match[7] || (Number(match[8]) <= 23 && Number(match[9]) <= 59));
+  return (
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= days[month - 1]! &&
+    hour <= 23 &&
+    minute <= 59 &&
+    second <= 60 &&
+    (!match[7] || (Number(match[8]) <= 23 && Number(match[9]) <= 59))
+  );
 }
 
 interface Sink {
@@ -232,9 +299,17 @@ interface Context {
   signal?: AbortSignal;
 }
 
-function sink(max: number): Sink { return { errors: 0, warnings: 0, issues: [], max }; }
+function sink(max: number): Sink {
+  return { errors: 0, warnings: 0, issues: [], max };
+}
 
-function issue(sink: Sink, path: string, code: ShapeIssueCode, message: string, severity: ShapeIssue["severity"] = "error"): void {
+function issue(
+  sink: Sink,
+  path: string,
+  code: ShapeIssueCode,
+  message: string,
+  severity: ShapeIssue["severity"] = "error",
+): void {
   if (severity === "error") sink.errors++;
   else sink.warnings++;
   if (sink.issues.length < sink.max) sink.issues.push({ path, code, message, severity });
@@ -250,12 +325,23 @@ function abortIfNeeded(context: Context): void {
   if (context.signal?.aborted) throw new DOMException("Integrity check cancelled.", "AbortError");
 }
 
-function* tick(context: Context, result: Sink, path: string, depth: number): Generator<void, boolean> {
+function* tick(
+  context: Context,
+  result: Sink,
+  path: string,
+  depth: number,
+): Generator<void, boolean> {
   abortIfNeeded(context);
   if (context.exhausted) return false;
   if (++context.checked > context.limits.nodes || depth > context.limits.depth) {
     context.exhausted = true;
-    issue(result, path, "budget", "The integrity check reached its resource limit. Remaining fields were not checked.", "warning");
+    issue(
+      result,
+      path,
+      "budget",
+      "The integrity check reached its resource limit. Remaining fields were not checked.",
+      "warning",
+    );
     return false;
   }
   if (context.checked % context.limits.batch === 0) yield;
@@ -264,13 +350,16 @@ function* tick(context: Context, result: Sink, path: string, depth: number): Gen
 
 function checkFormat(value: unknown, format: string, result: Sink, path: string): void {
   if (format === "date-time") {
-    if (typeof value === "string" && !validTimestamp(value)) issue(result, path, "format", "Expected an RFC 3339 timestamp.");
+    if (typeof value === "string" && !validTimestamp(value))
+      issue(result, path, "format", "Expected an RFC 3339 timestamp.");
     return;
   }
   if (typeof value !== "number") return;
   const ranges: Record<string, [number, number]> = {
-    uint32: [0, 4_294_967_295], int32: [-2_147_483_648, 2_147_483_647],
-    uint64: [0, 2 ** 64], int64: [-(2 ** 63), 2 ** 63],
+    uint32: [0, 4_294_967_295],
+    int32: [-2_147_483_648, 2_147_483_647],
+    uint64: [0, 2 ** 64],
+    int64: [-(2 ** 63), 2 ** 63],
   };
   const range = ranges[format];
   if (!range) return;
@@ -279,7 +368,13 @@ function checkFormat(value: unknown, format: string, result: Sink, path: string)
   if (value < range[0] || value > range[1] || !Number.isInteger(value)) {
     issue(result, path, "format", `Number outside the ${format} representation.`);
   } else if (!Number.isSafeInteger(value)) {
-    issue(result, path, "precision", "This integer is outside JavaScript's exact integer range; exact 64-bit validation is unavailable.", "warning");
+    issue(
+      result,
+      path,
+      "precision",
+      "This integer is outside JavaScript's exact integer range; exact 64-bit validation is unavailable.",
+      "warning",
+    );
   }
 }
 
@@ -292,17 +387,30 @@ function discriminatorMismatch(schema: ShapeSchema, value: unknown, shape: Compi
   if (!record(value)) return false;
   if (schema.$ref) {
     const resolved = shape.references.get(schema.$ref);
-    if (resolved && resolved !== schema && typeof resolved !== "boolean" && !resolved.$ref) schema = resolved;
+    if (resolved && resolved !== schema && typeof resolved !== "boolean" && !resolved.$ref)
+      schema = resolved;
   }
   for (const key of schema.required ?? []) {
     const property = schema.properties?.[key];
-    if (property && typeof property !== "boolean" && own(property, "const") && (!own(value, key) || !sameConstant(value[key], property.const))) return true;
+    if (
+      property &&
+      typeof property !== "boolean" &&
+      own(property, "const") &&
+      (!own(value, key) || !sameConstant(value[key], property.const))
+    )
+      return true;
   }
   return false;
 }
 
 function* union(
-  branches: readonly ShapeSchema[], exactlyOne: boolean, value: unknown, context: Context, result: Sink, path: string, depth: number,
+  branches: readonly ShapeSchema[],
+  exactlyOne: boolean,
+  value: unknown,
+  context: Context,
+  result: Sink,
+  path: string,
+  depth: number,
 ): Generator<void, void> {
   let successes = 0;
   let winning: Sink | null = null;
@@ -311,14 +419,23 @@ function* union(
     if (discriminatorMismatch(branch, value, context.shape)) continue;
     const trial = sink(Math.min(result.max, 8));
     yield* visit(branch, value, context, trial, path, depth + 1);
-    if (context.exhausted) { merge(result, trial); return; }
+    if (context.exhausted) {
+      merge(result, trial);
+      return;
+    }
     if (!trial.errors) {
       successes++;
       winning = trial;
-      if (!exactlyOne) { merge(result, trial); return; }
+      if (!exactlyOne) {
+        merge(result, trial);
+        return;
+      }
     } else if (!closest || trial.errors < closest.errors) closest = trial;
   }
-  if (successes === 1 && winning) { merge(result, winning); return; }
+  if (successes === 1 && winning) {
+    merge(result, winning);
+    return;
+  }
   if (successes > 1) {
     issue(result, path, "union", "More than one mutually exclusive schema variant matches.");
     return;
@@ -330,11 +447,19 @@ function* union(
 }
 
 function* visit(
-  schema: ShapeSchema, value: unknown, context: Context, result: Sink, path: string, depth: number,
+  schema: ShapeSchema,
+  value: unknown,
+  context: Context,
+  result: Sink,
+  path: string,
+  depth: number,
 ): Generator<void, void> {
   if (!(yield* tick(context, result, path, depth))) return;
   if (schema === true) return;
-  if (schema === false) { issue(result, path, "type", "This value is not allowed by the schema."); return; }
+  if (schema === false) {
+    issue(result, path, "type", "This value is not allowed by the schema.");
+    return;
+  }
   if (schema.$ref) {
     const target = context.shape.references.get(schema.$ref);
     if (target === undefined) throw new UnsupportedShapeSchema("Missing compiled reference.");
@@ -342,7 +467,13 @@ function* visit(
     // consume input and therefore cannot establish that the value is valid.
     const active = context.activeRefs.get(path) ?? new Set<ShapeSchema>();
     if (active.has(target)) {
-      issue(result, path, "cycle", "A schema reference recurred without consuming an instance field.", "warning");
+      issue(
+        result,
+        path,
+        "cycle",
+        "A schema reference recurred without consuming an instance field.",
+        "warning",
+      );
       context.exhausted = true;
       return;
     }
@@ -360,21 +491,27 @@ function* visit(
       return;
     }
   }
-  if (own(schema, "const") && !sameConstant(value, schema.const)) issue(result, path, "constant", "Value does not match the allowed constant.");
-  if (schema.minimum !== undefined && typeof value === "number" && value < schema.minimum) issue(result, path, "minimum", `Expected a number at least ${schema.minimum}.`);
+  if (own(schema, "const") && !sameConstant(value, schema.const))
+    issue(result, path, "constant", "Value does not match the allowed constant.");
+  if (schema.minimum !== undefined && typeof value === "number" && value < schema.minimum)
+    issue(result, path, "minimum", `Expected a number at least ${schema.minimum}.`);
   if (schema.format) checkFormat(value, schema.format, result, path);
   if (schema.oneOf) yield* union(schema.oneOf, true, value, context, result, path, depth);
   if (context.exhausted) return;
   if (schema.anyOf) yield* union(schema.anyOf, false, value, context, result, path, depth);
   if (context.exhausted) return;
   if (Array.isArray(value) && schema.items !== undefined) {
-    for (let index = 0; index < value.length && !context.exhausted; index++) yield* visit(schema.items, value[index], context, result, child(path, index), depth + 1);
+    for (let index = 0; index < value.length && !context.exhausted; index++)
+      yield* visit(schema.items, value[index], context, result, child(path, index), depth + 1);
   }
   if (record(value)) {
-    for (const key of schema.required ?? []) if (!own(value, key)) issue(result, child(path, key), "required", "Required property is missing.");
+    for (const key of schema.required ?? [])
+      if (!own(value, key))
+        issue(result, child(path, key), "required", "Required property is missing.");
     for (const [key, property] of Object.entries(schema.properties ?? {})) {
       if (context.exhausted) break;
-      if (own(value, key)) yield* visit(property, value[key], context, result, child(path, key), depth + 1);
+      if (own(value, key))
+        yield* visit(property, value[key], context, result, child(path, key), depth + 1);
     }
     if (schema.additionalProperties !== undefined && schema.additionalProperties !== true) {
       for (const key of Object.keys(value)) {
@@ -382,8 +519,21 @@ function* visit(
         if (own(schema.properties ?? {}, key)) continue;
         if (schema.additionalProperties === false) {
           if (!(yield* tick(context, result, child(path, key), depth + 1))) break;
-          issue(result, child(path, key), "additional-property", "Property is not allowed by this schema.");
-        } else yield* visit(schema.additionalProperties, value[key], context, result, child(path, key), depth + 1);
+          issue(
+            result,
+            child(path, key),
+            "additional-property",
+            "Property is not allowed by this schema.",
+          );
+        } else
+          yield* visit(
+            schema.additionalProperties,
+            value[key],
+            context,
+            result,
+            child(path, key),
+            depth + 1,
+          );
       }
     }
   }
@@ -391,17 +541,29 @@ function* visit(
 
 function validateLimits(limits: Readonly<ShapeLimits>): void {
   for (const value of Object.values(limits)) {
-    if (!Number.isSafeInteger(value) || value < 1) throw new RangeError("Integrity-check limits must be positive integers.");
+    if (!Number.isSafeInteger(value) || value < 1)
+      throw new RangeError("Integrity-check limits must be positive integers.");
   }
   if (limits.depth > 256) throw new RangeError("Integrity-check depth must not exceed 256.");
-  if (limits.issues > 10_000) throw new RangeError("Integrity-check issue cap must not exceed 10,000.");
+  if (limits.issues > 10_000)
+    throw new RangeError("Integrity-check issue cap must not exceed 10,000.");
 }
 
 function* validate(
-  shape: CompiledShape, value: unknown, limits: Readonly<ShapeLimits>, signal?: AbortSignal,
+  shape: CompiledShape,
+  value: unknown,
+  limits: Readonly<ShapeLimits>,
+  signal?: AbortSignal,
 ): Generator<void, ShapeReport> {
   validateLimits(limits);
-  const context: Context = { shape, limits, checked: 0, exhausted: false, activeRefs: new Map(), signal };
+  const context: Context = {
+    shape,
+    limits,
+    checked: 0,
+    exhausted: false,
+    activeRefs: new Map(),
+    signal,
+  };
   const result = sink(limits.issues);
   yield* visit(shape.root, value, context, result, "", 0);
   return {
@@ -416,7 +578,11 @@ function* validate(
 }
 
 /** Synchronous validation for small documents and tests. */
-export function validateShape(shape: CompiledShape, value: unknown, limits = DEFAULT_SHAPE_LIMITS): ShapeReport {
+export function validateShape(
+  shape: CompiledShape,
+  value: unknown,
+  limits = DEFAULT_SHAPE_LIMITS,
+): ShapeReport {
   const iterator = validate(shape, value, limits);
   for (let step = iterator.next(); ; step = iterator.next()) if (step.done) return step.value;
 }
@@ -431,14 +597,20 @@ export interface AsyncShapeOptions {
 /** Cooperative validation for the browser; each batch yields to the event loop
  * so a Cancel button remains usable. Never sends input or schema over the network.
  */
-export async function validateShapeAsync(shape: CompiledShape, value: unknown, options: AsyncShapeOptions = {}): Promise<ShapeReport> {
-  const pause = options.yieldControl ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+export async function validateShapeAsync(
+  shape: CompiledShape,
+  value: unknown,
+  options: AsyncShapeOptions = {},
+): Promise<ShapeReport> {
+  const pause =
+    options.yieldControl ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   const iterator = validate(shape, value, options.limits ?? DEFAULT_SHAPE_LIMITS, options.signal);
   try {
     for (let step = iterator.next(); ; step = iterator.next()) {
       if (step.done) return step.value;
       await pause();
-      if (options.signal?.aborted) throw new DOMException("Integrity check cancelled.", "AbortError");
+      if (options.signal?.aborted)
+        throw new DOMException("Integrity check cancelled.", "AbortError");
     }
   } finally {
     iterator.return(undefined as never);

@@ -8,7 +8,11 @@ import {
   type ShapeSchema,
 } from "./schemaValidation";
 
-import { inspectConsistency, type ConsistencyArtifact, type ConsistencyReport } from "./artifactConsistency";
+import {
+  inspectConsistency,
+  type ConsistencyArtifact,
+  type ConsistencyReport,
+} from "./artifactConsistency";
 
 export type { ConsistencyIssue, ConsistencyReport } from "./artifactConsistency";
 export type { ShapeIssue, ShapeReport, ShapeLimits } from "./schemaValidation";
@@ -35,7 +39,9 @@ export interface ArtifactIntegrityReport extends ShapeReport {
 function claimedVersion(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const version = (value as Record<string, unknown>).schemaVersion;
-  return typeof version === "string" && /^\d{1,6}(?:\.\d{1,6})?$/.test(version.trim()) ? version.trim() : null;
+  return typeof version === "string" && /^\d{1,6}(?:\.\d{1,6})?$/.test(version.trim())
+    ? version.trim()
+    : null;
 }
 
 function compatibility(version: string | null): ArtifactIntegrityReport["compatibility"] {
@@ -49,7 +55,10 @@ function compatibility(version: string | null): ArtifactIntegrityReport["compati
  * sections, or silently upgrading its schema version. This is diagnostic only;
  * the existing tolerant artifact-loading API remains unchanged.
  */
-export async function inspectArtifact(value: unknown, options?: AsyncShapeOptions): Promise<ArtifactIntegrityReport> {
+export async function inspectArtifact(
+  value: unknown,
+  options?: AsyncShapeOptions,
+): Promise<ArtifactIntegrityReport> {
   const artifactVersion = claimedVersion(value);
   const report = await validateShapeAsync(artifactShape(), value, options);
   const result: ArtifactIntegrityReport = {
@@ -61,29 +70,47 @@ export async function inspectArtifact(value: unknown, options?: AsyncShapeOption
   };
   // A shape match on a different/unknown version is not proof of conformance
   // to that version's schema. Preserve the concrete issues but qualify status.
-  if (result.compatibility !== "same-version" && result.status === "valid") result.status = "incomplete";
+  if (result.compatibility !== "same-version" && result.status === "valid")
+    result.status = "incomplete";
   if (result.status === "valid" && result.complete) {
-    result.consistency = await inspectConsistency(value as ConsistencyArtifact, { signal: options?.signal });
+    result.consistency = await inspectConsistency(value as ConsistencyArtifact, {
+      signal: options?.signal,
+    });
   }
   return result;
 }
 
 /** Read a bounded file locally; errors never include the contents of its JSON. */
-export async function inspectArtifactFile(file: Blob, options?: AsyncShapeOptions): Promise<ArtifactIntegrityReport> {
-  if (file.size > MAX_INTEGRITY_FILE_BYTES) throw new Error("The integrity checker supports files up to 64 MiB. The normal analysis loader has a separate limit.");
+export async function inspectArtifactFile(
+  file: Blob,
+  options?: AsyncShapeOptions,
+): Promise<ArtifactIntegrityReport> {
+  if (file.size > MAX_INTEGRITY_FILE_BYTES)
+    throw new Error(
+      "The integrity checker supports files up to 64 MiB. The normal analysis loader has a separate limit.",
+    );
   if (options?.signal?.aborted) throw new DOMException("Integrity check cancelled.", "AbortError");
   const text = await file.text();
   if (options?.signal?.aborted) throw new DOMException("Integrity check cancelled.", "AbortError");
   let value: unknown;
-  try { value = JSON.parse(text); }
-  catch { throw new Error("The selected document is not valid JSON."); }
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("The selected document is not valid JSON.");
+  }
   return inspectArtifact(value, options);
 }
 
 /** Export only validation paths and diagnostic descriptions, not analysis data. */
 export function integrityReportJson(report: ArtifactIntegrityReport): string {
-  return JSON.stringify({
-    reportFormat: "repodna-artifact-integrity-1",
-    ...report,
-  }, null, 2) + "\n";
+  return (
+    JSON.stringify(
+      {
+        reportFormat: "repodna-artifact-integrity-1",
+        ...report,
+      },
+      null,
+      2,
+    ) + "\n"
+  );
 }
