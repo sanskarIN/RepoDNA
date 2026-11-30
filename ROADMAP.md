@@ -15,14 +15,13 @@ the browser, and an official GitHub Action runs RepoDNA in workflows.
 - Measure and improve performance on large repositories and long histories, and publish the
   results with the [benchmarks](benchmarks/README.md).
 
-## After v1.5.2 — continued development
+## After v1.5.5 — feature-release qualification
 
-**Latest stable:** [v1.5.2](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.2),
-published November 20, 2026 as a maintenance patch built from v1.5.1. It
-hardens Git remote hostname validation, URL parsing and sensitive diagnostic
-redaction without introducing the new source-revision features on `main`.
-See the [release record](docs/release-v1.5.2.md). Development continues
-independently of the published tag.
+**Latest published stable:** [v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5),
+published November 28, 2026 from the isolated maintenance line. It improves
+recent-analysis persistence, recovery and cancellation, without shipping the
+newer remote-revision and comparison features still being qualified for v1.6.0.
+See the [v1.5.5 release notes](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5).
 
 RepoDNA **v1.5.0 was published as a stable release on November 6, 2026**.
 See the [stable release](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.0)
@@ -33,10 +32,11 @@ desktop publisher is `RepoDNA`.
 
 Development after the latest stable release continues in separately tested
 PRs; changes on `main` are not automatically part of an existing stable
-binary. No later stable version number or release date is promised. The
-[next stable qualification checklist](packaging/release/next-stable-checklist.md)
-records the release gates, trial-build checks and required maintainer approval
-without implying a future version has already been released.
+binary. The v1.6.0 feature candidate targets December 1, 2026, conditional on
+exact-source CI, security checks, reproducible trial assets, manual Windows QA,
+and maintainer approval. The candidate is **not** a published stable release.
+The [qualification checklist](packaging/release/next-stable-checklist.md)
+records the remaining gates.
 
 The next priorities are privacy-safe full exports, reliable source-evidence
 navigation, explicit rename/unknown semantics in CI change comparisons,

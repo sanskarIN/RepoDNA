@@ -10,12 +10,12 @@ This documentation is published at
 and is in the [`docs` folder](https://github.com/sanskarIN/RepoDNA/tree/main/docs) of the
 repository.
 
-**Latest stable release:** [RepoDNA v1.5.2](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.2), published on GitHub
-on **November 20, 2026**. This maintenance patch hardens Git remote hostname
-validation, URL parsing and sensitive diagnostic redaction. Download its 15
-platform packages from the release page, verify them against `SHA256SUMS.txt`,
-and follow the [installation guide](installation.md). See the
-[v1.5.2 release record](release-v1.5.2.md) for the exact tag SHA, assets and tests.
+**Latest published stable release:** [RepoDNA v1.5.5](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5),
+published on **November 28, 2026**. This maintenance update improves browser
+recent-analysis persistence, restore and cancellation. Download its 15 platform
+packages, verify them against `SHA256SUMS.txt`, and follow the
+[installation guide](installation.md). The v1.6.0 feature candidate is still
+under qualification and is not yet a published release.
 
 ## Start here
 
@@ -36,7 +36,7 @@ and follow the [installation guide](installation.md). See the
 - [The web interface](web.md) and its local API
 - [The desktop app](desktop.md)
 - [The GitHub Action](github-action.md)
-- [v1.5.2 stable record](release-v1.5.2.md) and [version compatibility](reviewing-changes.md#5-release-and-research-status)
+- [v1.5.5 stable release](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5) and [version compatibility](reviewing-changes.md#5-release-and-research-status)
 - [Reports](reports.md) and [Project DNA cards](dna-cards.md)
 - [Configuration](configuration.md)
 - [Privacy](privacy.md)
