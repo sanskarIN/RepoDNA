@@ -619,7 +619,12 @@ impl Store {
             ))?;
             statement
                 .query_map(
-                    params![repository_id, cursor.generated_at, cursor.scan_id, count(limit + 1)],
+                    params![
+                        repository_id,
+                        cursor.generated_at,
+                        cursor.scan_id,
+                        count(limit + 1)
+                    ],
                     scan_from_row,
                 )?
                 .collect::<Result<_, _>>()?
@@ -951,12 +956,17 @@ pub(crate) mod tests {
         }
         let first = store.history_page(&repo, 2, None).unwrap();
         let ids = |page: &HistoryPage| {
-            page.scans.iter().map(|scan| scan.id.clone()).collect::<Vec<_>>()
+            page.scans
+                .iter()
+                .map(|scan| scan.id.clone())
+                .collect::<Vec<_>>()
         };
         assert_eq!(ids(&first), ["scan-e", "scan-d"]);
         let cursor = HistoryCursor::decode(&first.next.unwrap().encode()).unwrap();
         store.delete_scan("scan-d").unwrap();
-        store.record(&artifact("scan-f", 4, &[]), &location()).unwrap();
+        store
+            .record(&artifact("scan-f", 4, &[]), &location())
+            .unwrap();
         let second = store.history_page(&repo, 2, Some(&cursor)).unwrap();
         assert_eq!(ids(&second), ["scan-c", "scan-b"]);
         let third = store.history_page(&repo, 2, second.next.as_ref()).unwrap();
