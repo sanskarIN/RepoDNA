@@ -38,6 +38,7 @@ test('tag publications refuse provisional changelog wording before platform buil
   );
   assert.match(prepare, /if \[ -n "\$RELEASE_TAG" \] \|\|/);
   assert.match(prepare, /release\/v\*-final-qualification-\*/);
+  assert.match(prepare, /release\/v\*-candidate-\*/);
   assert.match(prepare, /node packaging\/release\/check-version\.mjs --publish/);
   assert.match(prepare, /if \[ -n "\$TAG" \]; then/);
   assert.match(prepare, /publish=false/);
@@ -65,4 +66,12 @@ test('the desktop dependency lockfile retains the patched cookie version', () =>
   assert.equal(installed.length, 1);
   assert.match(installed[0], /version = "0\.18\.3"/);
   assert.doesNotMatch(lock, /name = "cookie"\r?\nversion = "0\.18\.2"/);
+});
+
+test('obsolete branch release trials cannot cancel a tag publication', () => {
+  assert.match(workflow, /group: release-\$\{\{ github\.workflow \}\}-\$\{\{ inputs\.tag/);
+  assert.match(workflow, /format\('tag-\{0\}', inputs\.tag\)/);
+  assert.match(workflow, /cancel-in-progress: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'branch' \}\}/);
+  assert.match(job('prepare'), /publish=false/);
+  assert.match(job('publish'), /if: needs\.prepare\.outputs\.publish == 'true'/);
 });
