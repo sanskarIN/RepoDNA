@@ -217,9 +217,18 @@ export function trendBounds(filter: TrendFilter): TrendBounds {
 function timestamp(value: string): number | null {
   // Stored summaries are RFC 3339 timestamps. Require an explicit zone and a
   // real calendar date; do not let a host's timezone affect ordering.
+  // Date.parse accepts 24:00:00 and rolls it over to the next day; that is
+  // not a valid recorded clock time for a scan.
+  const parts =
+    /^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.exec(
+      value,
+    );
   if (
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ||
-    utcDay(value.slice(0, 10)) === null
+    !parts ||
+    utcDay(value.slice(0, 10)) === null ||
+    Number(parts[1]) > 23 ||
+    Number(parts[2]) > 59 ||
+    Number(parts[3]) > 59
   )
     return null;
   const time = Date.parse(value);

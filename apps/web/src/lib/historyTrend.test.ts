@@ -155,6 +155,26 @@ describe("saved history chronology and filtering", () => {
     expect(result.invalidScans).toBe(4);
     expect(result.points.map((point) => point.id)).toEqual(["valid"]);
   });
+  it("rejects clock values that JavaScript would otherwise normalize across days", () => {
+    const invalid = [
+      "2026-01-01T24:00:00Z",
+      "2026-01-01T24:00:00.000+00:00",
+      "2026-01-01T24:00:01Z",
+      "2026-01-01T23:60:00Z",
+      "2026-01-01T23:59:60Z",
+      "2026-01-01T12:30:00+24:00",
+    ];
+    const rows = invalid.map((generatedAt, i) =>
+      scan(`invalid-${i}`, i, i + 1, { generatedAt }),
+    );
+    rows.push(scan("valid-last", 0, 9, { generatedAt: "2026-01-01T23:59:59.999Z" }));
+    rows.push(scan("valid-offset", 0, 10, { generatedAt: "2026-01-02T05:29:59.999+05:30" }));
+    const result = buildHistoryTrend(rows, "codeLines");
+    expect(result.invalidScans).toBe(invalid.length);
+    expect(result.points.map((point) => point.id)).toEqual(["valid-last", "valid-offset"]);
+    expect(result.points[0]?.timestamp).toBe(result.points[1]?.timestamp);
+  });
+
   it("deduplicates exact scan identities, not equal timestamps or revisions", () => {
     const result = buildHistoryTrend(
       [scan("a", 0, 1), scan("a", 1, 5), scan("b", 0, 1)],
