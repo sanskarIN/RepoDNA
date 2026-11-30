@@ -10,10 +10,9 @@ Changes after the v1.6.0 feature candidate will be documented here.
 
 ## [1.6.0] - 2026-12-01
 
-RepoDNA v1.6.0 is the feature-release candidate based on mainline development.
-It adds broader repository intelligence while preserving selected fixes from
-the separately published v1.5.x maintenance releases. The final release still
-requires passing the exact-source release qualification checks and maintainer approval.
+RepoDNA v1.6.0 brings expanded repository intelligence, safer analysis
+lifecycles, and more reliable evidence review. It integrates selected security
+and browser-retention fixes already published in the v1.5.x maintenance line.
 
 ### Feature highlights
 
@@ -139,6 +138,66 @@ requires passing the exact-source release qualification checks and maintainer ap
   failure messages so query-based credentials are not published (#249).
 - Accept one trailing slash in GitHub branch-root `/tree/<ref>/` URLs while
   rejecting malformed refs and repeated trailing separators (#250).
+
+## [1.5.5] - 2026-11-28
+
+A focused maintenance update based on the published v1.5.4 source.
+
+### Fixed
+
+- Save a browser reload pointer only after recent-analysis persistence succeeds;
+  do not advertise reload restoration when only volatile memory is available.
+- Serialize local recent-analysis saves and deletion, discard stale reads and
+  selection requests, and finish interrupted retention opt-out on startup.
+- Synchronize retention preference changes between browser tabs and prevent
+  cancelled recent-analysis opens from navigating to the Overview page.
+- Recheck missing analysis text within the deletion transaction so a stale read
+  cannot remove a record repaired by a newer save.
+
+These changes coordinate writes within each tab and synchronize preferences
+between tabs; they do not establish a cross-tab transactional deletion guarantee.
+
+## [1.5.4] - 2026-11-26
+
+A focused maintenance update based on the published v1.5.3 source.
+
+### Fixed
+
+- Save recent-analysis metadata, file text and retention eviction in a single
+  IndexedDB transaction, avoiding interleaved pruning of newer records.
+- Sort retained analyses by actual timestamps, preserve distinct entries on
+  refresh and reject malformed stored metadata and mismatched analysis IDs.
+- Require valid saved metadata and matching file text before restoring an
+  analysis, and honor disabled retention during reload.
+- Run native Windows CLI smoke tests and installer checksum/resource checks
+  for unpublished release trials beyond v1.5.3.
+
+## [1.5.3] - 2026-11-24
+
+RepoDNA v1.5.3 is a focused security and Windows installer metadata
+maintenance update from v1.5.2. The established CLI, browser interface,
+repository analysis behavior, and installed application identifier are
+unchanged; unrelated development features on `main` are not included.
+
+### Security
+
+- Update the packaged desktop dependency `url` from 2.5.8 to 2.5.9,
+  addressing [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html);
+  update its required `form_urlencoded` dependency from 1.2.2 to 1.2.3.
+  The advisory affects the dependency; application-level reachability has not
+  been confirmed.
+- Update the packaged desktop dependency `cookie` from 0.18.2 to 0.18.3
+  for [RUSTSEC-2026-0594](https://rustsec.org/advisories/RUSTSEC-2026-0594.html).
+  This addresses a private-cookie nonce-reuse vulnerability in processes
+  that fork. Reachability in the shipped desktop application has not been
+  established; no exception or advisory suppression is used.
+
+### Fixed
+
+- Set the Windows NSIS setup EXE version-resource `CompanyName` to
+  `RepoDNA`, alongside the existing product and version fields, for both
+  x64 and ARM64 installers. Keep the application identifier stable so existing
+  installations continue to use the same upgrade identity.
 
 ## [1.5.2] - 2026-11-20
 
