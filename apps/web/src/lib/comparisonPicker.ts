@@ -33,7 +33,10 @@ export const EMPTY_COMPARISON_PICKER: ComparisonPickerState = {
 
 type InventoryBackend = Pick<Backend, "repositories" | "artifact">;
 
-export function otherStoredScans(scans: readonly ScanSummary[], currentScanId?: string | null): ScanSummary[] {
+export function otherStoredScans(
+  scans: readonly ScanSummary[],
+  currentScanId?: string | null,
+): ScanSummary[] {
   // The store uses analysisMetadata.id as its scan identifier. Distinct scans
   // may share the same second, so timestamps must not be used as identities.
   return scans.filter((scan) => !currentScanId || scan.id !== currentScanId);
@@ -47,7 +50,8 @@ export function matchingRepositories(
   const needle = query.trim().toLowerCase();
   const seen = new Set<string>();
   return repositories.filter((repository) => {
-    if (repository.id === currentRepositoryId || seen.has(repository.id) || repository.scans === 0) return false;
+    if (repository.id === currentRepositoryId || seen.has(repository.id) || repository.scans === 0)
+      return false;
     seen.add(repository.id);
     return !needle || `${repository.name} ${repository.location}`.toLowerCase().includes(needle);
   });
@@ -109,7 +113,9 @@ export class ComparisonPickerController {
     this.update({ inventoryLoading: true, inventoryError: null });
     const demos = scope.run("Demo listing", PICKER_DEADLINES.inventory, this.listDemos);
     const repositories = this.backend
-      ? scope.run("Stored repository listing", PICKER_DEADLINES.inventory, () => this.backend!.repositories())
+      ? scope.run("Stored repository listing", PICKER_DEADLINES.inventory, () =>
+          this.backend!.repositories(),
+        )
       : Promise.resolve([] as RepositorySummary[]);
     const [demosResult, repositoryResult] = await Promise.allSettled([demos, repositories]);
     if (this.disposed || this.inventory !== scope) return;
@@ -172,6 +178,11 @@ export class ComparisonPickerController {
 
   selectScan(repositoryId: string, scan: ScanSummary, label: string): Promise<void> {
     if (!this.backend) return Promise.resolve();
-    return this.select(label, () => this.backend!.artifact(repositoryId, scan.id), repositoryId, scan.id);
+    return this.select(
+      label,
+      () => this.backend!.artifact(repositoryId, scan.id),
+      repositoryId,
+      scan.id,
+    );
   }
 }

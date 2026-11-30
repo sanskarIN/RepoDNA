@@ -1,23 +1,51 @@
 import { describe, expect, it } from "vitest";
-import { BackendError, ServerBackend, checkNativeArtifact, checkRepositories, checkRepository, checkSession } from "./backend";
+import {
+  BackendError,
+  ServerBackend,
+  checkNativeArtifact,
+  checkRepositories,
+  checkRepository,
+  checkSession,
+} from "./backend";
 import { DesktopBackend } from "./desktop";
 import { Clock } from "./controllerTestSupport";
 
 const repository = {
-  id: "repository-1", name: "project", location: "/project", kind: "local", scans: 1,
-  firstScannedAt: "2026-01-01T00:00:00Z", lastScannedAt: "2026-01-01T00:00:00Z",
+  id: "repository-1",
+  name: "project",
+  location: "/project",
+  kind: "local",
+  scans: 1,
+  firstScannedAt: "2026-01-01T00:00:00Z",
+  lastScannedAt: "2026-01-01T00:00:00Z",
 };
 const scan = {
-  id: "scan-1", generatedAt: "2026-01-01T00:00:00Z", profile: "standard", dnaHash: "hash",
-  toolVersion: "1.5.0", files: 4, codeLines: 10, commits: 2, contributors: 1,
+  id: "scan-1",
+  generatedAt: "2026-01-01T00:00:00Z",
+  profile: "standard",
+  dnaHash: "hash",
+  toolVersion: "1.5.0",
+  files: 4,
+  codeLines: 10,
+  commits: 2,
+  contributors: 1,
   findings: { critical: 0, warning: 1, attention: 0, info: 0, suppressed: 0 },
 };
 const job = {
-  id: "job-1", input: "/project", status: "running", stages: [], filesDone: 0,
-  filesTotal: 0, warnings: [], startedAt: "2026-01-01T00:00:00Z",
+  id: "job-1",
+  input: "/project",
+  status: "running",
+  stages: [],
+  filesDone: 0,
+  filesTotal: 0,
+  warnings: [],
+  startedAt: "2026-01-01T00:00:00Z",
 };
 const artifact = (id: string) => ({
-  schemaVersion: "1.0", tool: {}, identity: {}, analysisMetadata: { id },
+  schemaVersion: "1.0",
+  tool: {},
+  identity: {},
+  analysisMetadata: { id },
 });
 
 function http(...responses: Response[]) {
@@ -45,7 +73,11 @@ function ipc(...responses: unknown[]) {
 }
 async function failure(operation: Promise<unknown>, message: string, status = 200) {
   let error: unknown;
-  try { await operation; } catch (reason) { error = reason; }
+  try {
+    await operation;
+  } catch (reason) {
+    error = reason;
+  }
   expect(error).toBeInstanceOf(BackendError);
   if (!(error instanceof BackendError)) throw new Error("Expected backend error");
   expect(error.message).toContain(message);
@@ -53,7 +85,11 @@ async function failure(operation: Promise<unknown>, message: string, status = 20
 }
 function invalid(operation: () => unknown) {
   let error: unknown;
-  try { operation(); } catch (reason) { error = reason; }
+  try {
+    operation();
+  } catch (reason) {
+    error = reason;
+  }
   expect(error).toBeInstanceOf(BackendError);
 }
 
@@ -83,13 +119,18 @@ describe("shared native response contracts", () => {
   it("requires a meaningful session version and boolean permission", () => {
     invalid(() => checkSession({ version: "", allowScans: false }));
     invalid(() => checkSession({ version: "1.0", allowScans: "false" }));
-    expect(checkSession({ version: "1.0", allowScans: false })).toEqual({ version: "1.0", allowScans: false });
+    expect(checkSession({ version: "1.0", allowScans: false })).toEqual({
+      version: "1.0",
+      allowScans: false,
+    });
   });
 });
 
 describe("native HTTP backend", () => {
   it("encodes repository identifiers and keeps authentication in headers", async () => {
-    const { backend, requests, clock } = http(json({ repository: { ...repository, id: "repo /1" }, scans: [scan] }));
+    const { backend, requests, clock } = http(
+      json({ repository: { ...repository, id: "repo /1" }, scans: [scan] }),
+    );
     await backend.repository("repo /1");
     expect(requests[0]?.url).toBe("/api/repositories/repo%20%2F1");
     expect(new Headers(requests[0]?.init?.headers).get("X-RepoDNA-Token")).toBe("test-token");
@@ -119,14 +160,23 @@ describe("native HTTP backend", () => {
     await failure(backend.repositories(), "invalid JSON", 204);
   });
   it("encodes cursor and repository identity independently", async () => {
-    const { backend, requests } = http(json({ repositoryId: "repo /1", scans: [scan], nextCursor: null }));
+    const { backend, requests } = http(
+      json({ repositoryId: "repo /1", scans: [scan], nextCursor: null }),
+    );
     await backend.history("repo /1", "x:y+z");
     expect(requests[0]?.url).toBe("/api/repositories/repo%20%2F1/history?limit=50&after=x%3Ay%2Bz");
   });
   it("sends explicit tag selection without mixing it into the URL", async () => {
     const { backend, requests } = http(json(job, 202));
-    await backend.startScan("https://example.com/project", "deep", { kind: "tag", value: "release/v1" });
-    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({ input: "https://example.com/project", profile: "deep", tag: "release/v1" });
+    await backend.startScan("https://example.com/project", "deep", {
+      kind: "tag",
+      value: "release/v1",
+    });
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      input: "https://example.com/project",
+      profile: "deep",
+      tag: "release/v1",
+    });
   });
   it("rejects a terminal response to a new scan request", async () => {
     const { backend } = http(json({ ...job, status: "completed" }));
@@ -162,10 +212,22 @@ describe("native desktop IPC backend", () => {
   });
   it("uses separate revision parameters for IPC", async () => {
     const { backend, calls } = ipc(job);
-    await backend.startScan("https://example.com/project", "deep", { kind: "branch", value: "feat/a" });
-    expect(calls).toEqual([{ command: "start_scan", args: {
-      input: "https://example.com/project", profile: "deep", branch: "feat/a", tag: null, commit: null,
-    } }]);
+    await backend.startScan("https://example.com/project", "deep", {
+      kind: "branch",
+      value: "feat/a",
+    });
+    expect(calls).toEqual([
+      {
+        command: "start_scan",
+        args: {
+          input: "https://example.com/project",
+          profile: "deep",
+          branch: "feat/a",
+          tag: null,
+          commit: null,
+        },
+      },
+    ]);
   });
   it("rejects a terminal initial scan response", async () => {
     const { backend } = ipc({ ...job, status: "failed" });
@@ -187,7 +249,10 @@ describe("native desktop IPC backend", () => {
     await failure(backend.card("repo", false), "SVG card");
   });
   it("preserves exact history arguments and cancellation commands", async () => {
-    const { backend, calls } = ipc({ repositoryId: "repo", scans: [scan], nextCursor: null }, undefined);
+    const { backend, calls } = ipc(
+      { repositoryId: "repo", scans: [scan], nextCursor: null },
+      undefined,
+    );
     await backend.history("repo", "cursor");
     await backend.cancelJob("job-1");
     expect(calls).toEqual([

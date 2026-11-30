@@ -3,7 +3,13 @@
 
 import { checkArtifact, type RepositoryDna } from "@repodna/schema";
 import { validGitRef } from "./github-source";
-import { decodeNativeJson, NATIVE_LIMITS, NativeTransportError, requestNativeText, type NativeTransportOptions } from "./nativeTransport";
+import {
+  decodeNativeJson,
+  NATIVE_LIMITS,
+  NativeTransportError,
+  requestNativeText,
+  type NativeTransportOptions,
+} from "./nativeTransport";
 
 export interface RepositorySummary {
   id: string;
@@ -300,30 +306,49 @@ export function checkScanJobs(value: unknown): JobState[] {
 
 /** Both HTTP and IPC must validate the same response contracts. */
 export function checkSession(value: unknown): Session {
-  if (!isRecord(value) || typeof value.version !== "string" || !value.version || typeof value.allowScans !== "boolean") {
+  if (
+    !isRecord(value) ||
+    typeof value.version !== "string" ||
+    !value.version ||
+    typeof value.allowScans !== "boolean"
+  ) {
     throw new BackendError("The server returned an invalid session.", 200);
   }
   return { version: value.version, allowScans: value.allowScans };
 }
 
 export function checkRepositories(value: unknown): RepositorySummary[] {
-  if (!Array.isArray(value) || !value.every(isRepositorySummary) || new Set(value.map((item) => item.id)).size !== value.length) {
+  if (
+    !Array.isArray(value) ||
+    !value.every(isRepositorySummary) ||
+    new Set(value.map((item) => item.id)).size !== value.length
+  ) {
     throw new BackendError("The server returned an invalid repository list.", 200);
   }
   return value;
 }
 
-export function checkRepository(value: unknown, id: string): { repository: RepositorySummary; scans: ScanSummary[] } {
-  if (!isRecord(value) || !isRepositorySummary(value.repository) || value.repository.id !== id ||
-    !Array.isArray(value.scans) || value.scans.length > 100 || !value.scans.every(isScanSummary) ||
-    new Set(value.scans.map((scan) => scan.id)).size !== value.scans.length) {
+export function checkRepository(
+  value: unknown,
+  id: string,
+): { repository: RepositorySummary; scans: ScanSummary[] } {
+  if (
+    !isRecord(value) ||
+    !isRepositorySummary(value.repository) ||
+    value.repository.id !== id ||
+    !Array.isArray(value.scans) ||
+    value.scans.length > 100 ||
+    !value.scans.every(isScanSummary) ||
+    new Set(value.scans.map((scan) => scan.id)).size !== value.scans.length
+  ) {
     throw new BackendError("The server returned invalid repository details.", 200);
   }
   return { repository: value.repository, scans: value.scans };
 }
 
 export function checkNewScanJob(value: unknown): JobState {
-  if (!isJobState(value, ["running"])) throw new BackendError("The server returned an invalid new scan job.", 200);
+  if (!isJobState(value, ["running"]))
+    throw new BackendError("The server returned an invalid new scan job.", 200);
   return value;
 }
 
@@ -401,11 +426,19 @@ export class ServerBackend implements Backend {
     private readonly transport: Pick<NativeTransportOptions, "clock" | "fetcher"> = {},
   ) {}
 
-  private async request<T>(path: string, init?: RequestInit, limits: NativeTransportOptions = NATIVE_LIMITS.small): Promise<T> {
+  private async request<T>(
+    path: string,
+    init?: RequestInit,
+    limits: NativeTransportOptions = NATIVE_LIMITS.small,
+  ): Promise<T> {
     const headers = new Headers(init?.headers);
     if (this.token) headers.set("X-RepoDNA-Token", this.token);
     try {
-      const response = await requestNativeText(`/api/${path}`, { ...init, headers }, { ...limits, ...this.transport });
+      const response = await requestNativeText(
+        `/api/${path}`,
+        { ...init, headers },
+        { ...limits, ...this.transport },
+      );
       return decodeNativeJson(response, init?.method?.toUpperCase() === "DELETE") as T;
     } catch (reason) {
       return asBackendError(reason);
@@ -417,25 +450,39 @@ export class ServerBackend implements Backend {
   }
 
   async repositories(): Promise<RepositorySummary[]> {
-    return checkRepositories(await this.request<unknown>("repositories", undefined, NATIVE_LIMITS.list));
+    return checkRepositories(
+      await this.request<unknown>("repositories", undefined, NATIVE_LIMITS.list),
+    );
   }
 
   async repository(id: string): Promise<{ repository: RepositorySummary; scans: ScanSummary[] }> {
-    return checkRepository(await this.request<unknown>(`repositories/${encodeURIComponent(id)}`, undefined, NATIVE_LIMITS.list), id);
+    return checkRepository(
+      await this.request<unknown>(
+        `repositories/${encodeURIComponent(id)}`,
+        undefined,
+        NATIVE_LIMITS.list,
+      ),
+      id,
+    );
   }
 
   async history(id: string, after?: string): Promise<HistoryPage> {
     const params = new URLSearchParams({ limit: "50" });
     if (after) params.set("after", after);
     const path = `repositories/${encodeURIComponent(id)}/history?${params.toString()}`;
-    return checkHistoryPage(await this.request<unknown>(path, undefined, NATIVE_LIMITS.list), id, after);
+    return checkHistoryPage(
+      await this.request<unknown>(path, undefined, NATIVE_LIMITS.list),
+      id,
+      after,
+    );
   }
 
   async artifact(id: string, scan?: string): Promise<RepositoryDna> {
     const query = scan ? `?scan=${encodeURIComponent(scan)}` : "";
     const value = await this.request<unknown>(
       `repositories/${encodeURIComponent(id)}/artifact${query}`,
-      undefined, NATIVE_LIMITS.artifact,
+      undefined,
+      NATIVE_LIMITS.artifact,
     );
     return checkNativeArtifact(value, scan);
   }
@@ -452,11 +499,15 @@ export class ServerBackend implements Backend {
   }
 
   async listRemoteReferences(input: string, query?: SourceRefQuery): Promise<SourceReferences> {
-    const value = await this.request<unknown>("remote-references", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input, ...query }),
-    }, NATIVE_LIMITS.discovery);
+    const value = await this.request<unknown>(
+      "remote-references",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input, ...query }),
+      },
+      NATIVE_LIMITS.discovery,
+    );
     return checkSourceReferences(value);
   }
 
@@ -515,9 +566,11 @@ export class ServerBackend implements Backend {
     try {
       const response = await requestNativeText(
         `/api/repositories/${encodeURIComponent(id)}/card.svg?${params.toString()}`,
-        { headers }, { ...NATIVE_LIMITS.card, ...this.transport },
+        { headers },
+        { ...NATIVE_LIMITS.card, ...this.transport },
       );
-      if (!response.ok) throw new BackendError(`The server answered ${response.status}.`, response.status);
+      if (!response.ok)
+        throw new BackendError(`The server answered ${response.status}.`, response.status);
       return checkSvgCard(response.text, response.status);
     } catch (reason) {
       return asBackendError(reason);
@@ -558,7 +611,11 @@ export async function detectBackend(): Promise<Detected> {
   }
   const token = takeToken();
   try {
-    const health = await requestNativeText("/api/health", {}, { maxBytes: 65_536, deadlineMs: 5_000 });
+    const health = await requestNativeText(
+      "/api/health",
+      {},
+      { maxBytes: 65_536, deadlineMs: 5_000 },
+    );
     const body = health.ok ? decodeNativeJson(health) : null;
     if (!body || typeof body !== "object" || (body as { status?: unknown }).status !== "ok") {
       return { backend: null, session: null, signInNeeded: false };

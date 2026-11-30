@@ -14,7 +14,9 @@ import type { DemoEntry } from "./demo";
 
 function repository(id: string, name = id, scans = 1): RepositorySummary {
   return {
-    id, name, scans,
+    id,
+    name,
+    scans,
     location: `/projects/${name}`,
     kind: "local-directory",
     firstScannedAt: "2026-11-28T00:00:00Z",
@@ -51,11 +53,22 @@ function backend(overrides: Partial<Pick<Backend, "repositories" | "artifact">> 
 
 const demo: DemoEntry = { file: "demo.json", title: "Demo", description: "Example" };
 
-function fixture(service: Pick<Backend, "repositories" | "artifact"> | null, demos: () => Promise<DemoEntry[]> = async () => [demo]) {
+function fixture(
+  service: Pick<Backend, "repositories" | "artifact"> | null,
+  demos: () => Promise<DemoEntry[]> = async () => [demo],
+) {
   const clock = new Clock();
   const results: ComparisonSide[] = [];
   let publications = 0;
-  const controller = new ComparisonPickerController(service, demos, (side) => results.push(side), () => { publications += 1; }, clock);
+  const controller = new ComparisonPickerController(
+    service,
+    demos,
+    (side) => results.push(side),
+    () => {
+      publications += 1;
+    },
+    clock,
+  );
   return { controller, clock, results, publications: () => publications };
 }
 
@@ -67,9 +80,17 @@ describe("comparison picker choices", () => {
   });
 
   it("filters stored repositories by name and path without duplicate or empty choices", () => {
-    const entries = [repository("same"), repository("a", "Audio"), repository("b", "Editor"), repository("a", "Audio"), repository("c", "audio", 0)];
+    const entries = [
+      repository("same"),
+      repository("a", "Audio"),
+      repository("b", "Editor"),
+      repository("a", "Audio"),
+      repository("c", "audio", 0),
+    ];
     expect(matchingRepositories(entries, "same", " AUDIO ").map((item) => item.id)).toEqual(["a"]);
-    expect(matchingRepositories(entries, "same", "/projects/editor").map((item) => item.id)).toEqual(["b"]);
+    expect(
+      matchingRepositories(entries, "same", "/projects/editor").map((item) => item.id),
+    ).toEqual(["b"]);
     expect(matchingRepositories(entries, "same", "").map((item) => item.id)).toEqual(["a", "b"]);
   });
 
@@ -96,7 +117,13 @@ describe("comparison picker lifecycle", () => {
   });
 
   it("preserves a successful list if another inventory request fails", async () => {
-    const { controller, clock } = fixture(backend({ repositories: async () => { throw new Error("offline"); } }));
+    const { controller, clock } = fixture(
+      backend({
+        repositories: async () => {
+          throw new Error("offline");
+        },
+      }),
+    );
     await controller.loadInventory();
     expect(controller.state.demos).toEqual([demo]);
     expect(controller.state.inventoryError).toContain("offline");
@@ -106,7 +133,9 @@ describe("comparison picker lifecycle", () => {
 
   it("does not block file selection while repository inventory is stalled", async () => {
     const pending = deferred<RepositorySummary[]>();
-    const { controller, results, clock } = fixture(backend({ repositories: () => pending.promise }));
+    const { controller, results, clock } = fixture(
+      backend({ repositories: () => pending.promise }),
+    );
     const inventory = controller.loadInventory();
     await controller.select("file", async () => dna("file-id"));
     expect(results.length).toBe(1);
@@ -123,7 +152,14 @@ describe("comparison picker lifecycle", () => {
   it("does not issue duplicate inventory requests while one is active", async () => {
     let calls = 0;
     const slow = deferred<RepositorySummary[]>();
-    const { controller } = fixture(backend({ repositories: () => { calls += 1; return slow.promise; } }));
+    const { controller } = fixture(
+      backend({
+        repositories: () => {
+          calls += 1;
+          return slow.promise;
+        },
+      }),
+    );
     const pending = controller.loadInventory();
     await controller.loadInventory();
     expect(calls).toBe(1);
@@ -173,10 +209,12 @@ describe("comparison picker lifecycle", () => {
 
   it("validates the exact requested scan identifier and preserves the local repository identity", async () => {
     const calls: [string, string | undefined][] = [];
-    const service = backend({ artifact: async (id, scanId) => {
-      calls.push([id, scanId]);
-      return dna(calls.length === 1 ? "wrong" : scanId ?? id);
-    } });
+    const service = backend({
+      artifact: async (id, scanId) => {
+        calls.push([id, scanId]);
+        return dna(calls.length === 1 ? "wrong" : (scanId ?? id));
+      },
+    });
     const { controller, results } = fixture(service);
     await controller.selectScan("repo", scan("requested"), "wrong result");
     expect(controller.state.selectionError).toContain("different stored analysis");
@@ -184,7 +222,10 @@ describe("comparison picker lifecycle", () => {
     await controller.selectScan("repo", scan("requested"), "right result");
     expect(results[0]?.repositoryId).toBe("repo");
     expect(results[0]?.dna.analysisMetadata.id).toBe("requested");
-    expect(calls).toEqual([["repo", "requested"], ["repo", "requested"]]);
+    expect(calls).toEqual([
+      ["repo", "requested"],
+      ["repo", "requested"],
+    ]);
   });
 
   it("supports a legacy stored artifact that has no embedded analysis ID", async () => {
@@ -196,7 +237,14 @@ describe("comparison picker lifecycle", () => {
 
   it("does not request a repository with no stored scans", async () => {
     let calls = 0;
-    const { controller, results } = fixture(backend({ artifact: async () => { calls += 1; return dna("a"); } }));
+    const { controller, results } = fixture(
+      backend({
+        artifact: async () => {
+          calls += 1;
+          return dna("a");
+        },
+      }),
+    );
     await controller.selectRepository(repository("empty", "empty", 0));
     expect(calls).toBe(0);
     expect(results).toEqual([]);
@@ -205,7 +253,9 @@ describe("comparison picker lifecycle", () => {
   it("disposes both inventory and selection observers without publishing late data", async () => {
     const slowList = deferred<RepositorySummary[]>();
     const slowSelection = deferred<RepositoryDna>();
-    const { controller, results, clock, publications } = fixture(backend({ repositories: () => slowList.promise }));
+    const { controller, results, clock, publications } = fixture(
+      backend({ repositories: () => slowList.promise }),
+    );
     const inventory = controller.loadInventory();
     const selected = controller.select("old", () => slowSelection.promise);
     const before = publications();

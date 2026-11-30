@@ -48,7 +48,11 @@ export class DesktopBackend implements Backend {
   }
 
   async history(id: string, after?: string): Promise<HistoryPage> {
-    const value = await this.call<unknown>("repository_history", { id, limit: 50, after: after ?? null });
+    const value = await this.call<unknown>("repository_history", {
+      id,
+      limit: 50,
+      after: after ?? null,
+    });
     return checkHistoryPage(value, id, after);
   }
 
@@ -76,13 +80,15 @@ export class DesktopBackend implements Backend {
   }
 
   async startScan(input: string, profile?: string, revision?: RemoteRevision): Promise<JobState> {
-    return checkNewScanJob(await this.call<unknown>("start_scan", {
-      input,
-      profile: profile ?? null,
-      branch: revision?.kind === "branch" ? revision.value : null,
-      tag: revision?.kind === "tag" ? revision.value : null,
-      commit: revision?.kind === "commit" ? revision.value : null,
-    }));
+    return checkNewScanJob(
+      await this.call<unknown>("start_scan", {
+        input,
+        profile: profile ?? null,
+        branch: revision?.kind === "branch" ? revision.value : null,
+        tag: revision?.kind === "tag" ? revision.value : null,
+        commit: revision?.kind === "commit" ? revision.value : null,
+      }),
+    );
   }
 
   async job(id: string): Promise<JobState> {
@@ -109,18 +115,26 @@ export class DesktopBackend implements Backend {
     return checkOptionalPath(await this.call<unknown>("pick_directory"));
   }
 
-  async saveReport(id: string, format: SaveFormat, options: ReportOptions = {}): Promise<string | null> {
-    return checkOptionalPath(await this.call<unknown>("save_report", {
-      id,
-      format,
-      scan: options.scan ?? null,
-      theme: options.theme ?? null,
-      privacy: options.privacy ?? null,
-    }));
+  async saveReport(
+    id: string,
+    format: SaveFormat,
+    options: ReportOptions = {},
+  ): Promise<string | null> {
+    return checkOptionalPath(
+      await this.call<unknown>("save_report", {
+        id,
+        format,
+        scan: options.scan ?? null,
+        theme: options.theme ?? null,
+        privacy: options.privacy ?? null,
+      }),
+    );
   }
 
   async saveCard(id: string, dark: boolean, png: boolean, scan?: string): Promise<string | null> {
-    return checkOptionalPath(await this.call<unknown>("save_card", { id, dark, png, scan: scan ?? null }));
+    return checkOptionalPath(
+      await this.call<unknown>("save_card", { id, dark, png, scan: scan ?? null }),
+    );
   }
 
   async openExternal(url: string): Promise<void> {

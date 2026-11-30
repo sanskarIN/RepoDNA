@@ -28,7 +28,8 @@ function compareText(a: string, b: string): number {
  * Never treat a shared display name, fork upstream, or owner alone as proof. */
 export function remoteIdentity(remote: string): string | null {
   // Reject malformed inputs before WHATWG URL normalizes path or authority.
-  if (/[\x00-\x20\x7f-\x9f\\%]/.test(remote) || /(?:^|\/)(?:\.|\.\.)(?:\/|$)/.test(remote)) return null;
+  if (/[\x00-\x20\x7f-\x9f\\%]/.test(remote) || /(?:^|\/)(?:\.|\.\.)(?:\/|$)/.test(remote))
+    return null;
   let host: string;
   let path: string;
   let transport: string;
@@ -58,9 +59,13 @@ export function remoteIdentity(remote: string): string | null {
   if (/[\\%?#\s]/.test(path)) return null;
   const parts = path.replace(/^\/+|\/+$/g, "").split("/");
   if (parts.length < 2 || parts.some((part) => !part || part === "." || part === "..")) return null;
-  if (["github.com", "bitbucket.org", "codeberg.org"].includes(host) && parts.length !== 2) return null;
+  if (["github.com", "bitbucket.org", "codeberg.org"].includes(host) && parts.length !== 2)
+    return null;
   const joined = parts.join("/");
-  const normalized = host === "github.com" ? joined.toLowerCase().replace(/\.git$/, "") : joined.replace(/\.git$/, "");
+  const normalized =
+    host === "github.com"
+      ? joined.toLowerCase().replace(/\.git$/, "")
+      : joined.replace(/\.git$/, "");
   if (!normalized || normalized.endsWith("/")) return null;
   if (port === "22" && ["ssh", "git+ssh", "ssh+git"].includes(transport)) port = "";
   if (port === "9418" && transport === "git") port = "";
@@ -85,7 +90,10 @@ export function repositoryRelation(
   baselineStoredId?: string | null,
 ): RelationEvidence {
   if (currentStoredId && currentStoredId === baselineStoredId) {
-    return { relation: "same", reason: "Both analyses belong to the same local repository record." };
+    return {
+      relation: "same",
+      reason: "Both analyses belong to the same local repository record.",
+    };
   }
   if (current.analysisMetadata.id && current.analysisMetadata.id === baseline.analysisMetadata.id) {
     return { relation: "same", reason: "Both documents identify the same analysis run." };
@@ -98,11 +106,15 @@ export function repositoryRelation(
     if (!a.includes("://") && !b.includes("://")) {
       return { relation: "different", reason: "The primary hosted repository remotes differ." };
     }
-    return { relation: "unknown", reason: "The remote identities differ; self-hosted aliases cannot be verified." };
+    return {
+      relation: "unknown",
+      reason: "The remote identities differ; self-hosted aliases cannot be verified.",
+    };
   }
   return {
     relation: "unknown",
-    reason: "There is no shared repository record or matching primary remote. Display names alone do not establish identity.",
+    reason:
+      "There is no shared repository record or matching primary remote. Display names alone do not establish identity.",
   };
 }
 
@@ -152,7 +164,10 @@ export interface AnalysisComparison {
   findings: ChangeGroup;
 }
 
-function completeness(status: SectionStatus, inventoryComplete = true): ComparisonCoverage["current"] {
+function completeness(
+  status: SectionStatus,
+  inventoryComplete = true,
+): ComparisonCoverage["current"] {
   if (status === "skipped" || status === "unavailable") return "unavailable";
   return status === "analyzed" && inventoryComplete ? "complete" : "partial";
 }
@@ -169,12 +184,15 @@ function coverage(
     notes.push("At least one inventory is incomplete; absence is not evidence of a removal.");
   }
   if (!metadataComparable) {
-    notes.push("Analysis configuration, version, profile or privacy settings differ; inventory changes may reflect measurement differences.");
+    notes.push(
+      "Analysis configuration, version, profile or privacy settings differ; inventory changes may reflect measurement differences.",
+    );
   }
   return {
     current,
     baseline,
-    absenceComparable: allowAbsence && current === "complete" && baseline === "complete" && metadataComparable,
+    absenceComparable:
+      allowAbsence && current === "complete" && baseline === "complete" && metadataComparable,
     notes,
   };
 }
@@ -183,10 +201,13 @@ function comparableMetadata(a: RepositoryDna, b: RepositoryDna): boolean {
   const x = a.analysisMetadata;
   const y = b.analysisMetadata;
   return (
-    !x.partial && !y.partial &&
-    !!x.configHash && x.configHash === y.configHash &&
+    !x.partial &&
+    !y.partial &&
+    !!x.configHash &&
+    x.configHash === y.configHash &&
     x.profile === y.profile &&
-    !!a.tool.version && a.tool.version === b.tool.version &&
+    !!a.tool.version &&
+    a.tool.version === b.tool.version &&
     a.schemaVersion === b.schemaVersion &&
     x.privacy.preset === y.privacy.preset &&
     sameStrings(x.privacy.redactions, y.privacy.redactions)
@@ -240,7 +261,10 @@ function fileLabel(file: FileRecord): string {
   return `${file.bytes.toLocaleString("en-US")} bytes${file.lines ? ` · ${file.lines.code.toLocaleString("en-US")} code lines` : ""}`;
 }
 
-function fileChanges(before: FileRecord, after: FileRecord): { details: string[]; contentChanged: boolean; verified: boolean } {
+function fileChanges(
+  before: FileRecord,
+  after: FileRecord,
+): { details: string[]; contentChanged: boolean; verified: boolean } {
   const details: string[] = [];
   const oldHash = validHash(before);
   const newHash = validHash(after);
@@ -249,22 +273,31 @@ function fileChanges(before: FileRecord, after: FileRecord): { details: string[]
   const contentChanged = sizeChanged || (verified && oldHash !== newHash);
   if (sizeChanged) details.push("Byte size changed");
   if (verified && oldHash !== newHash) details.push("Recorded content hash changed");
-  if (before.category !== after.category) details.push(`Classification: ${before.category} → ${after.category}`);
-  if ((before.language ?? null) !== (after.language ?? null)) details.push("Detected language changed");
+  if (before.category !== after.category)
+    details.push(`Classification: ${before.category} → ${after.category}`);
+  if ((before.language ?? null) !== (after.language ?? null))
+    details.push("Detected language changed");
   if ((before.module ?? null) !== (after.module ?? null)) details.push("Module assignment changed");
   if (!!before.binary !== !!after.binary) details.push("Binary classification changed");
-  if (!!before.generated !== !!after.generated) details.push("Generated-file classification changed");
+  if (!!before.generated !== !!after.generated)
+    details.push("Generated-file classification changed");
   if (!!before.vendored !== !!after.vendored) details.push("Vendored-file classification changed");
   if (before.lines && after.lines) {
     const a = before.lines;
     const b = after.lines;
-    if (a.code !== b.code || a.comment !== b.comment || a.blank !== b.blank || a.total !== b.total) {
+    if (
+      a.code !== b.code ||
+      a.comment !== b.comment ||
+      a.blank !== b.blank ||
+      a.total !== b.total
+    ) {
       details.push("Recorded line counts changed");
     }
   } else if (!!before.lines !== !!after.lines) {
     details.push("Line-count availability changed");
   }
-  if ((before.skipped ?? null) !== (after.skipped ?? null)) details.push("Content-analysis skip status changed");
+  if ((before.skipped ?? null) !== (after.skipped ?? null))
+    details.push("Content-analysis skip status changed");
   return { details, contentChanged, verified: verified || sizeChanged };
 }
 
@@ -283,10 +316,18 @@ function hashIndex(files: readonly FileRecord[]): Map<string, FileRecord[]> {
 
 function filesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolean): ChangeGroup {
   const available = coverage(
-    completeness(a.structure.status, !a.structure.truncated && a.structure.files.length === a.structure.totalFiles),
-    completeness(b.structure.status, !b.structure.truncated && b.structure.files.length === b.structure.totalFiles),
+    completeness(
+      a.structure.status,
+      !a.structure.truncated && a.structure.files.length === a.structure.totalFiles,
+    ),
+    completeness(
+      b.structure.status,
+      !b.structure.truncated && b.structure.files.length === b.structure.totalFiles,
+    ),
     metadata,
-    ["A matching short hash and byte size suggest matching content; this is not a Git rename or content diff."],
+    [
+      "A matching short hash and byte size suggest matching content; this is not a Git rename or content diff.",
+    ],
   );
   const current = uniqueIndex(a.structure.files, (file) => file.path);
   const baseline = uniqueIndex(b.structure.files, (file) => file.path);
@@ -304,9 +345,12 @@ function filesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolean):
       if (!comparison.verified) unverified += 1;
       if (comparison.details.length > 0) {
         changes.push({
-          key: `file:${key}`, label: key,
+          key: `file:${key}`,
+          label: key,
           kind: comparison.contentChanged ? "modified" : "metadata",
-          before: fileLabel(before), after: fileLabel(after), details: comparison.details,
+          before: fileLabel(before),
+          after: fileLabel(after),
+          details: comparison.details,
         });
       }
     } else if (after) added.push(after);
@@ -333,18 +377,34 @@ function filesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolean):
       changes.push({
         key: `move:${JSON.stringify([file.path, candidate.path])}`,
         label: `${file.path} → ${candidate.path}`,
-        kind: "possible-move", before: file.path, after: candidate.path,
+        kind: "possible-move",
+        before: file.path,
+        after: candidate.path,
         details: ["Unique recorded short hash and byte size match"],
       });
     }
   }
   for (const file of added) {
     if (usedAdded.has(file.path)) continue;
-    changes.push({ key: `file:${file.path}`, label: file.path, kind: missingKind(available, "current"), before: "—", after: fileLabel(file), details: [] });
+    changes.push({
+      key: `file:${file.path}`,
+      label: file.path,
+      kind: missingKind(available, "current"),
+      before: "—",
+      after: fileLabel(file),
+      details: [],
+    });
   }
   for (const file of removed) {
     if (usedRemoved.has(file.path)) continue;
-    changes.push({ key: `file:${file.path}`, label: file.path, kind: missingKind(available, "baseline"), before: fileLabel(file), after: "—", details: [] });
+    changes.push({
+      key: `file:${file.path}`,
+      label: file.path,
+      kind: missingKind(available, "baseline"),
+      before: fileLabel(file),
+      after: "—",
+      details: [],
+    });
   }
   changes.sort((x, y) => compareText(x.label, y.label) || compareText(x.key, y.key));
   return { coverage: available, changes, ambiguousKeys: ambiguous.size, unverified };
@@ -377,15 +437,31 @@ function normalizedDependency(dependency: DependencyRecord): string {
 }
 
 function groupText(records: readonly DependencyRecord[]): string {
-  return [...new Set(records.map((dependency) => {
-    const version = dependency.requirement ?? "unspecified";
-    const resolved = dependency.resolved?.length ? `; resolved ${[...new Set(dependency.resolved)].sort(compareText).join(", ")}` : "";
-    return `${dependency.scope} · ${dependency.source} · ${version}${resolved}`;
-  }))].sort(compareText).join(" | ");
+  return [
+    ...new Set(
+      records.map((dependency) => {
+        const version = dependency.requirement ?? "unspecified";
+        const resolved = dependency.resolved?.length
+          ? `; resolved ${[...new Set(dependency.resolved)].sort(compareText).join(", ")}`
+          : "";
+        return `${dependency.scope} · ${dependency.source} · ${version}${resolved}`;
+      }),
+    ),
+  ]
+    .sort(compareText)
+    .join(" | ");
 }
 
-function dependenciesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolean): ChangeGroup {
-  const available = coverage(completeness(a.dependencies.status), completeness(b.dependencies.status), metadata);
+function dependenciesComparison(
+  a: RepositoryDna,
+  b: RepositoryDna,
+  metadata: boolean,
+): ChangeGroup {
+  const available = coverage(
+    completeness(a.dependencies.status),
+    completeness(b.dependencies.status),
+    metadata,
+  );
   const current = dependencyGroups(a.dependencies.dependencies);
   const baseline = dependencyGroups(b.dependencies.dependencies);
   const changes: AnalysisChange[] = [];
@@ -407,14 +483,37 @@ function dependenciesComparison(a: RepositoryDna, b: RepositoryDna, metadata: bo
         ["Internal-package classification", (record) => [String(!!record.internal)]],
       ];
       for (const [name, select] of fields) {
-        if (!sameStrings(before.flatMap(select), after.flatMap(select))) details.push(`${name} changed`);
+        if (!sameStrings(before.flatMap(select), after.flatMap(select)))
+          details.push(`${name} changed`);
       }
-      if (details.length === 0) details.push("Association of requirements, scopes or manifests changed");
-      changes.push({ key, label, kind: "modified", before: groupText(before), after: groupText(after), details });
+      if (details.length === 0)
+        details.push("Association of requirements, scopes or manifests changed");
+      changes.push({
+        key,
+        label,
+        kind: "modified",
+        before: groupText(before),
+        after: groupText(after),
+        details,
+      });
     } else if (after) {
-      changes.push({ key, label, kind: missingKind(available, "current"), before: "—", after: groupText(after), details: [] });
+      changes.push({
+        key,
+        label,
+        kind: missingKind(available, "current"),
+        before: "—",
+        after: groupText(after),
+        details: [],
+      });
     } else if (before) {
-      changes.push({ key, label, kind: missingKind(available, "baseline"), before: groupText(before), after: "—", details: [] });
+      changes.push({
+        key,
+        label,
+        kind: missingKind(available, "baseline"),
+        before: groupText(before),
+        after: "—",
+        details: [],
+      });
     }
   }
   return { coverage: available, changes, ambiguousKeys: 0, unverified: 0 };
@@ -449,22 +548,52 @@ function findingsComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolea
       if (oldSuppressed !== newSuppressed) details.push("Suppression status changed");
       if (before.severity !== after.severity) details.push("Severity changed");
       if (before.confidence !== after.confidence) details.push("Confidence changed");
-      if (before.title !== after.title || before.summary !== after.summary) details.push("Observation wording changed");
-      if (before.rule !== after.rule || before.category !== after.category) details.push("Finding classification changed");
+      if (before.title !== after.title || before.summary !== after.summary)
+        details.push("Observation wording changed");
+      if (before.rule !== after.rule || before.category !== after.category)
+        details.push("Finding classification changed");
       if (before.method !== after.method) details.push("Analysis method changed");
       if (!sameStrings(before.paths, after.paths)) details.push("Reported paths changed");
       if (before.evidence.length !== after.evidence.length) details.push("Evidence count changed");
-      if (oldSuppressed && newSuppressed && (before.suppressed?.reason !== after.suppressed?.reason || before.suppressed?.source !== after.suppressed?.source)) details.push("Suppression explanation changed");
+      if (
+        oldSuppressed &&
+        newSuppressed &&
+        (before.suppressed?.reason !== after.suppressed?.reason ||
+          before.suppressed?.source !== after.suppressed?.source)
+      )
+        details.push("Suppression explanation changed");
       if (details.length === 0) continue;
       changes.push({
-        key: id, label: after.title,
-        kind: oldSuppressed !== newSuppressed ? (newSuppressed ? "suppressed" : "unsuppressed") : "modified",
-        before: findingLabel(before), after: findingLabel(after), details,
+        key: id,
+        label: after.title,
+        kind:
+          oldSuppressed !== newSuppressed
+            ? newSuppressed
+              ? "suppressed"
+              : "unsuppressed"
+            : "modified",
+        before: findingLabel(before),
+        after: findingLabel(after),
+        details,
       });
     } else if (after) {
-      changes.push({ key: id, label: after.title, kind: "only-current", before: "—", after: findingLabel(after), details: [after.rule] });
+      changes.push({
+        key: id,
+        label: after.title,
+        kind: "only-current",
+        before: "—",
+        after: findingLabel(after),
+        details: [after.rule],
+      });
     } else if (before) {
-      changes.push({ key: id, label: before.title, kind: "only-baseline", before: findingLabel(before), after: "—", details: [before.rule] });
+      changes.push({
+        key: id,
+        label: before.title,
+        kind: "only-baseline",
+        before: findingLabel(before),
+        after: "—",
+        details: [before.rule],
+      });
     }
   }
   return { coverage: available, changes, ambiguousKeys: ambiguous.size, unverified: 0 };
@@ -492,19 +621,32 @@ function compareInventory<T>(options: InventoryOptions<T>): ChangeGroup {
     const after = current.values.get(key);
     if (before !== undefined && after !== undefined) {
       const details = options.details(before, after);
-      if (details.length) changes.push({
-        key, label: options.label(after), kind: "modified",
-        before: options.summary(before), after: options.summary(after), details,
-      });
+      if (details.length)
+        changes.push({
+          key,
+          label: options.label(after),
+          kind: "modified",
+          before: options.summary(before),
+          after: options.summary(after),
+          details,
+        });
     } else if (after !== undefined) {
       changes.push({
-        key, label: options.label(after), kind: missingKind(options.coverage, "current"),
-        before: "—", after: options.summary(after), details: [],
+        key,
+        label: options.label(after),
+        kind: missingKind(options.coverage, "current"),
+        before: "—",
+        after: options.summary(after),
+        details: [],
       });
     } else if (before !== undefined) {
       changes.push({
-        key, label: options.label(before), kind: missingKind(options.coverage, "baseline"),
-        before: options.summary(before), after: "—", details: [],
+        key,
+        label: options.label(before),
+        kind: missingKind(options.coverage, "baseline"),
+        before: options.summary(before),
+        after: "—",
+        details: [],
       });
     }
   }
@@ -519,7 +661,11 @@ function displayRatio(value: number): string {
   return `${(value * 100).toFixed(2)}%`;
 }
 
-function observedFields<T>(before: T, after: T, fields: readonly [string, (item: T) => string | number | boolean | null | undefined][]): string[] {
+function observedFields<T>(
+  before: T,
+  after: T,
+  fields: readonly [string, (item: T) => string | number | boolean | null | undefined][],
+): string[] {
   const changes: string[] = [];
   for (const [label, read] of fields) {
     const a = read(before);
@@ -532,8 +678,11 @@ function observedFields<T>(before: T, after: T, fields: readonly [string, (item:
 function languagesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolean): ChangeGroup {
   const available = coverage(
     completeness(a.languages.status, !a.structure.truncated),
-    completeness(b.languages.status, !b.structure.truncated), metadata,
-    ["Language shares describe the analyzed composition, not the percentage of all repository bytes."],
+    completeness(b.languages.status, !b.structure.truncated),
+    metadata,
+    [
+      "Language shares describe the analyzed composition, not the percentage of all repository bytes.",
+    ],
   );
   return compareInventory<LanguageStat>({
     current: a.languages.languages,
@@ -541,24 +690,31 @@ function languagesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boole
     coverage: available,
     key: (item) => item.id,
     label: (item) => item.name,
-    summary: (item) => `${displayCount(item.files)} files · ${displayCount(item.codeLines)} code lines · ${displayRatio(item.share)}`,
-    details: (before, after) => observedFields(before, after, [
-      ["Files", (item) => item.files],
-      ["Code lines", (item) => item.codeLines],
-      ["Comment-only lines", (item) => item.commentLines],
-      ["Blank lines", (item) => item.blankLines],
-      ["Bytes", (item) => item.bytes],
-      ["Composition share", (item) => item.share],
-      ["Analysis capability", (item) => item.capability],
-      ["Language family", (item) => item.kind],
-      ["Display name", (item) => item.name],
-    ]),
+    summary: (item) =>
+      `${displayCount(item.files)} files · ${displayCount(item.codeLines)} code lines · ${displayRatio(item.share)}`,
+    details: (before, after) =>
+      observedFields(before, after, [
+        ["Files", (item) => item.files],
+        ["Code lines", (item) => item.codeLines],
+        ["Comment-only lines", (item) => item.commentLines],
+        ["Blank lines", (item) => item.blankLines],
+        ["Bytes", (item) => item.bytes],
+        ["Composition share", (item) => item.share],
+        ["Analysis capability", (item) => item.capability],
+        ["Language family", (item) => item.kind],
+        ["Display name", (item) => item.name],
+      ]),
   });
 }
 
 /** A change in graph inference method is a change in the measurement, not a
  * trustworthy indication that a module or dependency disappeared. */
-function architectureCoverage(a: RepositoryDna, b: RepositoryDna, metadata: boolean, fileLevel = false): ComparisonCoverage {
+function architectureCoverage(
+  a: RepositoryDna,
+  b: RepositoryDna,
+  metadata: boolean,
+  fileLevel = false,
+): ComparisonCoverage {
   const aComplete = !a.structure.truncated && (!fileLevel || !a.architecture.fileEdgesTruncated);
   const bComplete = !b.structure.truncated && (!fileLevel || !b.architecture.fileEdgesTruncated);
   const methodMatches = !!a.architecture.method && a.architecture.method === b.architecture.method;
@@ -566,8 +722,10 @@ function architectureCoverage(a: RepositoryDna, b: RepositoryDna, metadata: bool
     completeness(a.architecture.status, aComplete),
     completeness(b.architecture.status, bComplete),
     metadata && methodMatches,
-    ["Architecture is inferred from the recorded dependency graph; differences may reflect changes in inference or source discovery.",
-      ...(!methodMatches ? ["The recorded architecture inference methods differ."] : [])],
+    [
+      "Architecture is inferred from the recorded dependency graph; differences may reflect changes in inference or source discovery.",
+      ...(!methodMatches ? ["The recorded architecture inference methods differ."] : []),
+    ],
   );
 }
 
@@ -599,7 +757,8 @@ function modulesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolean
         ["Instability", (item) => item.instability],
         ["Centrality", (item) => item.centrality],
       ]);
-      if (!sameStrings(before.externalDependencies, after.externalDependencies)) details.push("Recorded external dependencies changed");
+      if (!sameStrings(before.externalDependencies, after.externalDependencies))
+        details.push("Recorded external dependencies changed");
       return details;
     },
   });
@@ -617,11 +776,13 @@ function moduleEdgesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boo
     coverage: architectureCoverage(a, b, metadata),
     key: edgeKey,
     label: (edge) => `${edge.from} → ${edge.to}`,
-    summary: (edge) => `${displayCount(edge.weight)} supporting file edges · ${edge.confidence} confidence`,
-    details: (before, after) => observedFields(before, after, [
-      ["Supporting file-edge count", (item) => item.weight],
-      ["Confidence", (item) => item.confidence],
-    ]),
+    summary: (edge) =>
+      `${displayCount(edge.weight)} supporting file edges · ${edge.confidence} confidence`,
+    details: (before, after) =>
+      observedFields(before, after, [
+        ["Supporting file-edge count", (item) => item.weight],
+        ["Confidence", (item) => item.confidence],
+      ]),
   });
 }
 
@@ -634,7 +795,9 @@ function cyclesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolean)
   // The combined list includes file cycles; treat file-edge truncation as a
   // possible inventory limitation rather than interpreting absence as repair.
   const available = architectureCoverage(a, b, metadata, true);
-  available.notes.push("A cycle missing from the later analysis is not proof that the underlying source was repaired.");
+  available.notes.push(
+    "A cycle missing from the later analysis is not proof that the underlying source was repaired.",
+  );
   available.absenceComparable = false;
   return compareInventory<DependencyCycle>({
     current: a.architecture.cycles,
@@ -645,17 +808,23 @@ function cyclesComparison(a: RepositoryDna, b: RepositoryDna, metadata: boolean)
     summary: (cycle) => `${cycle.members.length} members · ${cycle.confidence} confidence`,
     details: (before, after) => {
       const details = observedFields(before, after, [["Confidence", (item) => item.confidence]]);
-      if (!sameStrings(before.members, after.members)) details.push("Recorded component membership changed");
-      if (!sameStrings(before.languages, after.languages)) details.push("Recorded languages changed");
+      if (!sameStrings(before.members, after.members))
+        details.push("Recorded component membership changed");
+      if (!sameStrings(before.languages, after.languages))
+        details.push("Recorded languages changed");
       // A shortest witness may change even if the underlying SCC is identical.
-      if (JSON.stringify(before.path) !== JSON.stringify(after.path)) details.push("Recorded cycle witness changed");
+      if (JSON.stringify(before.path) !== JSON.stringify(after.path))
+        details.push("Recorded cycle witness changed");
       return details;
     },
   });
 }
 
 /** Compare saved measurements; neither a source-code diff nor a Git ancestry test. */
-export function compareAnalyses(current: RepositoryDna, baseline: RepositoryDna): AnalysisComparison {
+export function compareAnalyses(
+  current: RepositoryDna,
+  baseline: RepositoryDna,
+): AnalysisComparison {
   const metadata = comparableMetadata(current, baseline);
   return {
     files: filesComparison(current, baseline, metadata),
@@ -689,7 +858,8 @@ export function filterAnalysisChanges(
   return changes.filter((change) => {
     if (kind !== "all" && change.kind !== kind) return false;
     if (!needle) return true;
-    return [change.label, change.key, change.before, change.after, ...change.details]
-      .some((value) => value.toLowerCase().includes(needle));
+    return [change.label, change.key, change.before, change.after, ...change.details].some(
+      (value) => value.toLowerCase().includes(needle),
+    );
   });
 }
