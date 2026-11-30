@@ -47,7 +47,8 @@ async function error<T>(promise: Promise<T>): Promise<Error> {
   try {
     await promise;
   } catch (reason) {
-    if (reason instanceof Error) return reason;
+    // jsdom's DOMException does not inherit from the test realm's Error.
+    if (reason instanceof Error || reason instanceof DOMException) return reason;
     throw reason;
   }
   throw new Error("Expected rejection");
