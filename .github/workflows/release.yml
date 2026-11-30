@@ -18,6 +18,13 @@ on:
         required: false
         default: ""
 
+# Superseded branch trials can be cancelled without disrupting a publication.
+# Explicit workflow_dispatch tag publications use a different concurrency group
+# from ordinary branch pushes; tag pushes are never auto-cancelled.
+concurrency:
+  group: release-${{ github.workflow }}-${{ inputs.tag && format('tag-{0}', inputs.tag) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+
 permissions:
   contents: read
 
@@ -48,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           node packaging/release/check-version.mjs
-          if [ -n "$RELEASE_TAG" ] || [[ "$GITHUB_REF_NAME" == release/v*-final-qualification-* ]]; then
+          if [ -n "$RELEASE_TAG" ] || [[ "$GITHUB_REF_NAME" == release/v*-final-qualification-* ]] || [[ "$GITHUB_REF_NAME" == release/v*-candidate-* ]]; then
             node packaging/release/check-version.mjs --publish
           fi
       - uses: dtolnay/rust-toolchain@stable
