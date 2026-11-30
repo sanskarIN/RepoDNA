@@ -75,3 +75,11 @@ test('obsolete branch release trials cannot cancel a tag publication', () => {
   assert.match(job('prepare'), /publish=false/);
   assert.match(job('publish'), /if: needs\.prepare\.outputs\.publish == 'true'/);
 });
+
+test('CodeQL scans unpublished release branches before publication', () => {
+  const codeql = readFileSync('.github/workflows/codeql.yml', 'utf8');
+  assert.match(codeql, /branches: \[ "main", "release\/v\*" \]/);
+  assert.match(codeql, /group: codeql-\$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}/);
+  assert.match(codeql, /cancel-in-progress: \$\{\{ github\.event_name == 'push'/);
+  assert.match(codeql, /github\.ref_name != 'main'/);
+});
