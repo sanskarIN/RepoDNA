@@ -1,15 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { Clock, deferred, flush } from "./controllerTestSupport";
 import {
-  ReportOperation, NativeSaveGate, nativeSaveGate, createPreview, releasePreview,
-  mapReportTask, asReportTask, svgPreview, type ReportOperationState,
+  ReportOperation,
+  NativeSaveGate,
+  nativeSaveGate,
+  createPreview,
+  releasePreview,
+  mapReportTask,
+  asReportTask,
+  svgPreview,
+  type ReportOperationState,
 } from "./reportOperation";
 
 function setup<T = string>() {
   const states: ReportOperationState<T>[] = [];
   const discarded: T[] = [];
   const clock = new Clock();
-  const operation = new ReportOperation<T>((state) => states.push(state), clock, (value) => discarded.push(value));
+  const operation = new ReportOperation<T>(
+    (state) => states.push(state),
+    clock,
+    (value) => discarded.push(value),
+  );
   return { states, discarded, clock, operation };
 }
 
@@ -18,8 +29,15 @@ function task<T>() {
   let cancellations = 0;
   return {
     ...pending,
-    request: { result: pending.promise, cancel: () => { cancellations += 1; } },
-    get cancellations() { return cancellations; },
+    request: {
+      result: pending.promise,
+      cancel: () => {
+        cancellations += 1;
+      },
+    },
+    get cancellations() {
+      return cancellations;
+    },
   };
 }
 
@@ -44,7 +62,12 @@ describe("scoped report generation", () => {
     const work = task<string>();
     let starts = 0;
     operation.start("HTML", () => work.request);
-    expect(operation.start("PNG", () => { starts++; return work.request; })).toBe(false);
+    expect(
+      operation.start("PNG", () => {
+        starts++;
+        return work.request;
+      }),
+    ).toBe(false);
     expect(starts).toBe(0);
     work.resolve("first");
     await flush();
@@ -57,7 +80,14 @@ describe("scoped report generation", () => {
     const { operation, discarded, clock } = setup();
     const work = task<string>();
     let downloads = 0;
-    operation.start("HTML", () => work.request, {}, () => { downloads++; });
+    operation.start(
+      "HTML",
+      () => work.request,
+      {},
+      () => {
+        downloads++;
+      },
+    );
     expect(operation.cancel()).toBe(true);
     expect(work.cancellations).toBe(1);
     expect(clock.pending).toBe(0);
@@ -86,7 +116,11 @@ describe("scoped report generation", () => {
     await clock.advance(49);
     expect(operation.busy).toBe(true);
     await clock.advance(1);
-    expect(operation.state).toEqual({ status: "failed", label: "SVG", message: "SVG did not finish in time." });
+    expect(operation.state).toEqual({
+      status: "failed",
+      label: "SVG",
+      message: "SVG did not finish in time.",
+    });
     expect(work.cancellations).toBe(1);
     work.resolve("late");
     await flush();
@@ -131,8 +165,14 @@ describe("scoped report generation", () => {
 
   it("converts synchronous renderer exceptions to an actionable failure", () => {
     const { operation, clock } = setup();
-    operation.start("report", () => { throw new Error("cannot render"); });
-    expect(operation.state).toEqual({ status: "failed", label: "report", message: "cannot render" });
+    operation.start("report", () => {
+      throw new Error("cannot render");
+    });
+    expect(operation.state).toEqual({
+      status: "failed",
+      label: "report",
+      message: "cannot render",
+    });
     expect(clock.pending).toBe(0);
     expect(operation.busy).toBe(false);
   });
@@ -141,18 +181,40 @@ describe("scoped report generation", () => {
     const { operation } = setup();
     const work = task<string>();
     let saved = false;
-    operation.start("report", () => work.request, {}, () => { saved = true; });
+    operation.start(
+      "report",
+      () => work.request,
+      {},
+      () => {
+        saved = true;
+      },
+    );
     work.reject(new Error("renderer failed"));
     await flush();
     expect(saved).toBe(false);
-    expect(operation.state).toEqual({ status: "failed", label: "report", message: "renderer failed" });
+    expect(operation.state).toEqual({
+      status: "failed",
+      label: "report",
+      message: "renderer failed",
+    });
   });
 
   it("reports a synchronous download failure and discards its resource", async () => {
     const { operation, discarded } = setup();
-    operation.start("report", () => asReportTask(Promise.resolve("text")), {}, () => { throw new Error("download failed"); });
+    operation.start(
+      "report",
+      () => asReportTask(Promise.resolve("text")),
+      {},
+      () => {
+        throw new Error("download failed");
+      },
+    );
     await flush();
-    expect(operation.state).toEqual({ status: "failed", label: "report", message: "download failed" });
+    expect(operation.state).toEqual({
+      status: "failed",
+      label: "report",
+      message: "download failed",
+    });
     expect(discarded).toEqual(["text"]);
   });
 
@@ -172,8 +234,11 @@ describe("scoped report generation", () => {
   it("rejects invalid deadlines before reserving the operation", () => {
     const { operation } = setup();
     let error: unknown;
-    try { operation.start("bad", () => asReportTask(Promise.resolve("")), { deadlineMs: -1 }); }
-    catch (reason) { error = reason; }
+    try {
+      operation.start("bad", () => asReportTask(Promise.resolve("")), { deadlineMs: -1 });
+    } catch (reason) {
+      error = reason;
+    }
     expect(error).toBeInstanceOf(RangeError);
     expect(operation.busy).toBe(false);
   });
@@ -184,7 +249,10 @@ describe("scoped report generation", () => {
     const operation = new ReportOperation<string>((state) => {
       if (state.status === "running") operation.cancel();
     }, clock);
-    operation.start("preview", () => { starts++; return asReportTask(Promise.resolve("svg")); });
+    operation.start("preview", () => {
+      starts++;
+      return asReportTask(Promise.resolve("svg"));
+    });
     expect(starts).toBe(0);
     expect(clock.pending).toBe(0);
     expect(operation.state).toEqual({ status: "cancelled", label: "preview" });
@@ -193,7 +261,10 @@ describe("scoped report generation", () => {
   it("stops a task abandoned during its synchronous creation", async () => {
     const { operation, discarded } = setup();
     const work = task<string>();
-    operation.start("preview", () => { operation.reset(); return work.request; });
+    operation.start("preview", () => {
+      operation.reset();
+      return work.request;
+    });
     expect(work.cancellations).toBe(1);
     work.resolve("late");
     await flush();
@@ -203,7 +274,12 @@ describe("scoped report generation", () => {
 
   it("does not let a ready callback reset and then republish a stale result", async () => {
     const { operation, discarded } = setup();
-    operation.start("preview", () => asReportTask(Promise.resolve("old")), {}, () => operation.reset());
+    operation.start(
+      "preview",
+      () => asReportTask(Promise.resolve("old")),
+      {},
+      () => operation.reset(),
+    );
     await flush();
     expect(operation.state).toEqual({ status: "idle" });
     expect(discarded).toEqual(["old"]);
@@ -223,7 +299,10 @@ describe("native dialog admission", () => {
     const work = deferred<string>();
     const first = gate.run(() => work.promise);
     let starts = 0;
-    const second = gate.run(() => { starts++; return Promise.resolve("other"); });
+    const second = gate.run(() => {
+      starts++;
+      return Promise.resolve("other");
+    });
     const error = await second.catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(Error);
     expect(starts).toBe(0);
@@ -235,14 +314,20 @@ describe("native dialog admission", () => {
 
   it("releases admission after a synchronous failure", async () => {
     const gate = new NativeSaveGate();
-    const failure = await gate.run(() => { throw new Error("dialog unavailable"); }).catch((reason: unknown) => reason);
+    const failure = await gate
+      .run(() => {
+        throw new Error("dialog unavailable");
+      })
+      .catch((reason: unknown) => reason);
     expect(failure).toBeInstanceOf(Error);
     expect(await gate.run(() => Promise.resolve("saved"))).toBe("saved");
   });
 
   it("releases admission after asynchronous rejection", async () => {
     const gate = new NativeSaveGate();
-    const failure = await gate.run(() => Promise.reject(new Error("disk full"))).catch((reason: unknown) => reason);
+    const failure = await gate
+      .run(() => Promise.reject(new Error("disk full")))
+      .catch((reason: unknown) => reason);
     expect(failure).toBeInstanceOf(Error);
     expect(gate.busy).toBe(false);
   });
@@ -251,7 +336,10 @@ describe("native dialog admission", () => {
     const gate = new NativeSaveGate();
     const { operation } = setup<string>();
     const pending = deferred<string>();
-    operation.start("save", () => asReportTask(gate.run(() => pending.promise)), { deadlineMs: null, cancellable: false });
+    operation.start("save", () => asReportTask(gate.run(() => pending.promise)), {
+      deadlineMs: null,
+      cancellable: false,
+    });
     operation.dispose();
     expect(gate.busy).toBe(true);
     pending.resolve("saved");
@@ -264,7 +352,15 @@ describe("card resources", () => {
   it("wraps SVG as an image blob and revokes its exact URL", async () => {
     const blobs: Blob[] = [];
     const revoked: string[] = [];
-    const urls = { createObjectURL: (blob: Blob) => { blobs.push(blob); return "blob:card"; }, revokeObjectURL: (url: string) => { revoked.push(url); } };
+    const urls = {
+      createObjectURL: (blob: Blob) => {
+        blobs.push(blob);
+        return "blob:card";
+      },
+      revokeObjectURL: (url: string) => {
+        revoked.push(url);
+      },
+    };
     const svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>';
     const result = createPreview(svg, urls);
     expect(result).toEqual({ svg, url: "blob:card" });
@@ -276,8 +372,11 @@ describe("card resources", () => {
 
   it("rejects a proxy HTML page instead of exposing it as a card", () => {
     let failure: unknown;
-    try { svgPreview("<html>not a card</html>"); }
-    catch (reason) { failure = reason; }
+    try {
+      svgPreview("<html>not a card</html>");
+    } catch (reason) {
+      failure = reason;
+    }
     expect(failure).toBeInstanceOf(Error);
   });
 
@@ -292,8 +391,16 @@ describe("card resources", () => {
 
   it("propagates conversion failures to the owning operation", async () => {
     const { operation } = setup<number>();
-    operation.start("preview", () => mapReportTask(asReportTask(Promise.resolve("bad")), () => { throw new Error("invalid preview"); }));
+    operation.start("preview", () =>
+      mapReportTask(asReportTask(Promise.resolve("bad")), () => {
+        throw new Error("invalid preview");
+      }),
+    );
     await flush();
-    expect(operation.state).toEqual({ status: "failed", label: "preview", message: "invalid preview" });
+    expect(operation.state).toEqual({
+      status: "failed",
+      label: "preview",
+      message: "invalid preview",
+    });
   });
 });

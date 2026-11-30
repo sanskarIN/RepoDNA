@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { HistoryPage, JobState, ScanSummary, SourceReference, SourceReferences } from "./backend";
-import {
-  RequestAbandonedError,
-  RequestDeadlineError,
-  RequestScope,
-} from "./requestDeadline";
+import type {
+  HistoryPage,
+  JobState,
+  ScanSummary,
+  SourceReference,
+  SourceReferences,
+} from "./backend";
+import { RequestAbandonedError, RequestDeadlineError, RequestScope } from "./requestDeadline";
 import { SCAN_REQUEST_DEADLINES, ScanJobController, type ScanBackend } from "./scanJobController";
 import {
   HISTORY_DEADLINE,
@@ -130,8 +132,12 @@ describe("request deadlines", () => {
     const scope = new RequestScope(clock);
     const error = new Error("failed");
     for (const task of [
-      () => { throw error; },
-      async () => { throw error; },
+      () => {
+        throw error;
+      },
+      async () => {
+        throw error;
+      },
     ]) {
       expect(await scope.run("Read", 100, task).catch((reason: unknown) => reason)).toBe(error);
       expect(clock.pending).toBe(0);
@@ -145,8 +151,20 @@ describe("native scan controller", () => {
     const pending = deferred<JobState>();
     let starts = 0;
     let opens = 0;
-    const service = scanBackend({ startScan: () => { starts += 1; return pending.promise; } });
-    const controller = new ScanJobController(service, () => { opens += 1; }, () => undefined, clock);
+    const service = scanBackend({
+      startScan: () => {
+        starts += 1;
+        return pending.promise;
+      },
+    });
+    const controller = new ScanJobController(
+      service,
+      () => {
+        opens += 1;
+      },
+      () => undefined,
+      clock,
+    );
     const first = controller.start("/repo", "standard");
     await controller.start("/other", "quick");
     expect(starts).toBe(1);
@@ -173,7 +191,14 @@ describe("native scan controller", () => {
         return ids.length <= 3 ? slow.promise : Promise.resolve(completed(id));
       },
     });
-    const controller = new ScanJobController(service, (id) => { opened.push(id); }, () => undefined, clock);
+    const controller = new ScanJobController(
+      service,
+      (id) => {
+        opened.push(id);
+      },
+      () => undefined,
+      clock,
+    );
     await controller.start("/repo", "standard");
     await clock.advance(400 + SCAN_REQUEST_DEADLINES.poll);
     expect(controller.state.pollError).toContain("did not respond");
@@ -198,7 +223,14 @@ describe("native scan controller", () => {
     const clock = new Clock();
     const service = scanBackend({ job: async () => completed("other") });
     let opens = 0;
-    const controller = new ScanJobController(service, () => { opens += 1; }, () => undefined, clock);
+    const controller = new ScanJobController(
+      service,
+      () => {
+        opens += 1;
+      },
+      () => undefined,
+      clock,
+    );
     await controller.attach("job-1");
     expect(controller.state.error).toContain("different analysis job");
     expect(controller.state.job).toBeNull();
@@ -220,7 +252,12 @@ describe("native scan controller", () => {
       },
       job: async (id) => job("cancelled", id),
     });
-    const controller = new ScanJobController(service, () => undefined, () => undefined, clock);
+    const controller = new ScanJobController(
+      service,
+      () => undefined,
+      () => undefined,
+      clock,
+    );
     await controller.start("/repo", "standard");
     await controller.stop();
     expect(controller.state.cancelling).toBe(false);
@@ -239,9 +276,14 @@ describe("native scan controller", () => {
     const slow = deferred<void>();
     let count = 0;
     const service = scanBackend({
-      cancelJob: () => ++count === 1 ? slow.promise : Promise.resolve(),
+      cancelJob: () => (++count === 1 ? slow.promise : Promise.resolve()),
     });
-    const controller = new ScanJobController(service, () => undefined, () => undefined, clock);
+    const controller = new ScanJobController(
+      service,
+      () => undefined,
+      () => undefined,
+      clock,
+    );
     await controller.start("/repo", "standard");
     const first = controller.stop();
     await controller.stop();
@@ -263,8 +305,18 @@ describe("native scan controller", () => {
     const clock = new Clock();
     const slow = deferred<void>();
     let starts = 0;
-    const service = scanBackend({ startScan: async () => { starts += 1; return completed(); } });
-    const controller = new ScanJobController(service, () => slow.promise, () => undefined, clock);
+    const service = scanBackend({
+      startScan: async () => {
+        starts += 1;
+        return completed();
+      },
+    });
+    const controller = new ScanJobController(
+      service,
+      () => slow.promise,
+      () => undefined,
+      clock,
+    );
     await controller.start("/repo", "standard");
     expect(controller.state.busy).toBe(true);
     expect(controller.state.starting).toBe(false);
@@ -283,7 +335,9 @@ describe("native scan controller", () => {
     const controller = new ScanJobController(
       scanBackend({ startScan: async () => completed() }),
       () => slow.promise,
-      () => { publications += 1; },
+      () => {
+        publications += 1;
+      },
       clock,
     );
     await controller.start("/repo", "quick");
@@ -301,7 +355,9 @@ describe("native scan controller", () => {
     let opens = 0;
     const controller = new ScanJobController(
       scanBackend({ job: () => slow.promise }),
-      () => { opens += 1; },
+      () => {
+        opens += 1;
+      },
       () => undefined,
       clock,
     );
@@ -319,10 +375,20 @@ describe("native scan controller", () => {
     const slow = deferred<JobState>();
     let reads = 0;
     let stops = 0;
-    const controller = new ScanJobController(scanBackend({
-      job: () => { reads += 1; return slow.promise; },
-      cancelJob: async () => { stops += 1; },
-    }), () => undefined, () => undefined, clock);
+    const controller = new ScanJobController(
+      scanBackend({
+        job: () => {
+          reads += 1;
+          return slow.promise;
+        },
+        cancelJob: async () => {
+          stops += 1;
+        },
+      }),
+      () => undefined,
+      () => undefined,
+      clock,
+    );
     const attach = controller.attach("job-1");
     controller.resume();
     await controller.stop();
@@ -345,7 +411,11 @@ describe("stored history controller", () => {
       historyPage("a", ["3"], "cursor-a"),
       historyPage("a", ["3"], null),
     ];
-    const controller = new StoredHistoryController(historyBackend(async () => responses.shift()!), () => undefined, clock);
+    const controller = new StoredHistoryController(
+      historyBackend(async () => responses.shift()!),
+      () => undefined,
+      clock,
+    );
     controller.toggle("a");
     await flush();
     controller.more();
@@ -365,10 +435,14 @@ describe("stored history controller", () => {
     const clock = new Clock();
     const slow = deferred<HistoryPage>();
     let calls = 0;
-    const controller = new StoredHistoryController(historyBackend((id) => {
-      calls += 1;
-      return calls === 1 ? slow.promise : Promise.resolve(historyPage(id, ["new"], null));
-    }), () => undefined, clock);
+    const controller = new StoredHistoryController(
+      historyBackend((id) => {
+        calls += 1;
+        return calls === 1 ? slow.promise : Promise.resolve(historyPage(id, ["new"], null));
+      }),
+      () => undefined,
+      clock,
+    );
     controller.toggle("a");
     await clock.advance(HISTORY_DEADLINE);
     expect(controller.state.loading).toBe(false);
@@ -384,12 +458,16 @@ describe("stored history controller", () => {
     const clock = new Clock();
     const slow = deferred<HistoryPage>();
     let requests = 0;
-    const controller = new StoredHistoryController(historyBackend(async (id) => {
-      requests += 1;
-      if (requests === 1) return historyPage(id, ["first"], "next");
-      if (requests === 2) return slow.promise;
-      return historyPage(id, ["first", "second"], null);
-    }), () => undefined, clock);
+    const controller = new StoredHistoryController(
+      historyBackend(async (id) => {
+        requests += 1;
+        if (requests === 1) return historyPage(id, ["first"], "next");
+        if (requests === 2) return slow.promise;
+        return historyPage(id, ["first", "second"], null);
+      }),
+      () => undefined,
+      clock,
+    );
     controller.toggle("a");
     await flush();
     controller.more();
@@ -409,10 +487,14 @@ describe("stored history controller", () => {
   it("rejects cross-repository data and allows a corrected page to be retried", async () => {
     const clock = new Clock();
     let calls = 0;
-    const controller = new StoredHistoryController(historyBackend(async (id) => {
-      calls += 1;
-      return historyPage(calls === 1 ? "other" : id, ["record"], null);
-    }), () => undefined, clock);
+    const controller = new StoredHistoryController(
+      historyBackend(async (id) => {
+        calls += 1;
+        return historyPage(calls === 1 ? "other" : id, ["record"], null);
+      }),
+      () => undefined,
+      clock,
+    );
     controller.toggle("a");
     await flush();
     expect(controller.state.error).toContain("different repository");
@@ -424,9 +506,13 @@ describe("stored history controller", () => {
   it("does not retain cursor or scan indexes after switching repositories", async () => {
     const clock = new Clock();
     const slow = deferred<HistoryPage>();
-    const controller = new StoredHistoryController(historyBackend((id) =>
-      id === "old" ? slow.promise : Promise.resolve(historyPage(id, ["same"], "next")),
-    ), () => undefined, clock);
+    const controller = new StoredHistoryController(
+      historyBackend((id) =>
+        id === "old" ? slow.promise : Promise.resolve(historyPage(id, ["same"], "next")),
+      ),
+      () => undefined,
+      clock,
+    );
     controller.toggle("old");
     controller.toggle("new");
     await flush();
@@ -447,7 +533,11 @@ describe("stored history controller", () => {
       historyPage("a", ["1"], "b"),
       historyPage("a", ["2"], null),
     ];
-    const controller = new StoredHistoryController(historyBackend(async () => responses.shift()!), () => undefined, clock);
+    const controller = new StoredHistoryController(
+      historyBackend(async () => responses.shift()!),
+      () => undefined,
+      clock,
+    );
     controller.toggle("a");
     await flush();
     for (let i = 0; i < 2; i += 1) {
@@ -465,7 +555,13 @@ describe("stored history controller", () => {
     const clock = new Clock();
     const slow = deferred<HistoryPage>();
     let publishes = 0;
-    const controller = new StoredHistoryController(historyBackend(() => slow.promise), () => { publishes += 1; }, clock);
+    const controller = new StoredHistoryController(
+      historyBackend(() => slow.promise),
+      () => {
+        publishes += 1;
+      },
+      clock,
+    );
     controller.toggle("a");
     controller.dispose();
     slow.resolve(historyPage("a", ["late"], null));
@@ -489,10 +585,15 @@ describe("remote reference controller", () => {
     const clock = new Clock();
     let requests = 0;
     const refs = Array.from({ length: 327 }, (_, index) => reference(`branch-${index}`));
-    const controller = new RemoteReferenceController("remote", async () => {
-      requests += 1;
-      return listing(...refs);
-    }, () => undefined, clock);
+    const controller = new RemoteReferenceController(
+      "remote",
+      async () => {
+        requests += 1;
+        return listing(...refs);
+      },
+      () => undefined,
+      clock,
+    );
     expect(requests).toBe(0);
     await controller.load();
     expect(referencePage(controller.state).pages).toBe(3);
@@ -510,7 +611,12 @@ describe("remote reference controller", () => {
 
   it("does not call a scoped response complete for a broader filter or another namespace", async () => {
     const clock = new Clock();
-    const controller = new RemoteReferenceController("remote", async () => listing(reference("feature/audio")), () => undefined, clock);
+    const controller = new RemoteReferenceController(
+      "remote",
+      async () => listing(reference("feature/audio")),
+      () => undefined,
+      clock,
+    );
     controller.setQuery("feature");
     await controller.search();
     expect(referencePage(controller.state).complete).toBe(true);
@@ -525,7 +631,12 @@ describe("remote reference controller", () => {
 
   it("preserves namespace identity even when branch and tag names coincide", async () => {
     const clock = new Clock();
-    const controller = new RemoteReferenceController("remote", async () => listing(reference("release"), reference("release", "tag")), () => undefined, clock);
+    const controller = new RemoteReferenceController(
+      "remote",
+      async () => listing(reference("release"), reference("release", "tag")),
+      () => undefined,
+      clock,
+    );
     await controller.load();
     controller.select("release");
     expect(referencePage(controller.state).choice?.kind).toBe("branch");
@@ -566,10 +677,17 @@ describe("remote reference controller", () => {
     const slow = deferred<SourceReferences>();
     let requests = 0;
     let publications = 0;
-    const controller = new RemoteReferenceController("remote", () => {
-      requests += 1;
-      return slow.promise;
-    }, () => { publications += 1; }, clock);
+    const controller = new RemoteReferenceController(
+      "remote",
+      () => {
+        requests += 1;
+        return slow.promise;
+      },
+      () => {
+        publications += 1;
+      },
+      clock,
+    );
     controller.setQuery("日".repeat(171));
     await controller.search();
     expect(requests).toBe(0);
@@ -585,7 +703,12 @@ describe("remote reference controller", () => {
 
   it("reports truncated listings as incomplete even if all retained matches fit one page", async () => {
     const clock = new Clock();
-    const controller = new RemoteReferenceController("remote", async () => ({ references: [reference("main")], truncated: true }), () => undefined, clock);
+    const controller = new RemoteReferenceController(
+      "remote",
+      async () => ({ references: [reference("main")], truncated: true }),
+      () => undefined,
+      clock,
+    );
     await controller.load();
     expect(referencePage(controller.state).total).toBe(1);
     expect(referencePage(controller.state).complete).toBe(false);

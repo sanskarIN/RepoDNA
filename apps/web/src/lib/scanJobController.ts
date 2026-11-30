@@ -160,13 +160,7 @@ export class ScanJobController {
   }
 
   private schedule(scan: ActiveScan, delay: number): void {
-    if (
-      !this.current(scan) ||
-      !scan.id ||
-      scan.opening ||
-      scan.polling ||
-      scan.timer !== null
-    ) {
+    if (!this.current(scan) || !scan.id || scan.opening || scan.polling || scan.timer !== null) {
       return;
     }
     scan.timer = this.clock.set(() => {

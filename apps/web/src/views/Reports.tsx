@@ -8,8 +8,13 @@ import { useEngine } from "../components/BrowserAnalysis";
 import { renderCardTask, renderReportTask } from "../engine/client";
 import { useReportOperation } from "../lib/useReportOperation";
 import {
-  asReportTask, createPreview, mapReportTask, nativeSaveGate, releasePreview,
-  type PreviewResource, type ReportTask,
+  asReportTask,
+  createPreview,
+  mapReportTask,
+  nativeSaveGate,
+  releasePreview,
+  type PreviewResource,
+  type ReportTask,
 } from "../lib/reportOperation";
 import { artifactFileName, downloadBlob, useDownload } from "../lib/download";
 import { unitFor } from "../lib/names";
@@ -36,7 +41,11 @@ const FORMATS: [ReportFormat, string, string][] = [
 ];
 
 /** Visible state of a scoped generation or save operation. */
-function OperationNotice<T>({ operation }: { operation: ReturnType<typeof useReportOperation<T>> }) {
+function OperationNotice<T>({
+  operation,
+}: {
+  operation: ReturnType<typeof useReportOperation<T>>;
+}) {
   const { state } = operation;
   if (state.status === "failed") return <ErrorBox>{state.message}</ErrorBox>;
   if (state.status === "cancelled") return <p role="status">{state.label} cancelled.</p>;
@@ -44,13 +53,23 @@ function OperationNotice<T>({ operation }: { operation: ReturnType<typeof useRep
   return (
     <p role="status">
       {state.label}…{" "}
-      {state.cancellable ? <button type="button" onClick={operation.cancel}>Cancel</button> : null}
+      {state.cancellable ? (
+        <button type="button" onClick={operation.cancel}>
+          Cancel
+        </button>
+      ) : null}
     </p>
   );
 }
 
 /** The Project DNA card uses a scoped object URL; stale previews cannot be exported. */
-function CardPreview({ source, render, renderPng, downloads = false, save }: {
+function CardPreview({
+  source,
+  render,
+  renderPng,
+  downloads = false,
+  save,
+}: {
   source: unknown;
   render: (dark: boolean) => ReportTask<string>;
   renderPng?: (dark: boolean) => ReportTask<Uint8Array<ArrayBuffer>>;
@@ -74,45 +93,104 @@ function CardPreview({ source, render, renderPng, downloads = false, save }: {
   const busy = action.state.status === "running";
   const name = dark ? "dna-card-dark" : "dna-card";
   return (
-    <Panel title="Project DNA card" description="A summary image of this analysis for READMEs, slides, and posts."
-      actions={<button type="button" className="ghost" aria-pressed={dark} disabled={busy}
-        onClick={() => setDark((value) => !value)}>{dark ? "Light card" : "Dark card"}</button>}>
+    <Panel
+      title="Project DNA card"
+      description="A summary image of this analysis for READMEs, slides, and posts."
+      actions={
+        <button
+          type="button"
+          className="ghost"
+          aria-pressed={dark}
+          disabled={busy}
+          onClick={() => setDark((value) => !value)}
+        >
+          {dark ? "Light card" : "Dark card"}
+        </button>
+      }
+    >
       <OperationNotice operation={preview} />
       <OperationNotice operation={action} />
       {failure ? <ErrorBox>{failure}</ErrorBox> : null}
       {preview.state.status === "failed" || preview.state.status === "cancelled" ? (
-        <button type="button" onClick={() => setRetry((value) => value + 1)}>Retry card</button>
+        <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          Retry card
+        </button>
       ) : null}
-      {ready ? <img className="card-preview" src={ready.url} alt="Project DNA card for this repository" /> : null}
+      {ready ? (
+        <img className="card-preview" src={ready.url} alt="Project DNA card for this repository" />
+      ) : null}
       {ready && downloads ? (
         <p className="actions">
-          <button type="button" disabled={busy} onClick={() => download(`${name}.svg`, ready.svg, "image/svg+xml")}>Download SVG</button>
-          {renderPng ? <button type="button" disabled={busy} onClick={() => {
-            action.start("Rendering PNG", () => renderPng(dark), {}, (value) => {
-              if (value instanceof Uint8Array) downloadBlob(`${name}.png`, new Blob([value], { type: "image/png" }));
-            });
-          }}>Download PNG</button> : null}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => download(`${name}.svg`, ready.svg, "image/svg+xml")}
+          >
+            Download SVG
+          </button>
+          {renderPng ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                action.start(
+                  "Rendering PNG",
+                  () => renderPng(dark),
+                  {},
+                  (value) => {
+                    if (value instanceof Uint8Array)
+                      downloadBlob(`${name}.png`, new Blob([value], { type: "image/png" }));
+                  },
+                );
+              }}
+            >
+              Download PNG
+            </button>
+          ) : null}
         </p>
       ) : null}
       {ready && save ? (
         <p className="actions">
           {([false, true] as const).map((png) => (
-            <button key={String(png)} type="button" disabled={busy} onClick={() => {
-              action.start("Saving card", () => asReportTask(save(dark, png)), { cancellable: false, deadlineMs: null });
-            }}>{png ? "Save PNG…" : "Save SVG…"}</button>
+            <button
+              key={String(png)}
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                action.start("Saving card", () => asReportTask(save(dark, png)), {
+                  cancellable: false,
+                  deadlineMs: null,
+                });
+              }}
+            >
+              {png ? "Save PNG…" : "Save SVG…"}
+            </button>
           ))}
         </p>
       ) : null}
-      {action.state.status === "ready" && typeof action.state.value === "string" ? <Note>Saved to {action.state.value}</Note> : null}
+      {action.state.status === "ready" && typeof action.state.value === "string" ? (
+        <Note>Saved to {action.state.value}</Note>
+      ) : null}
     </Panel>
   );
 }
 
-function StoredReports({ repositoryId, scanId, dna }: { repositoryId: string; scanId?: string; dna: RepositoryDna }) {
+function StoredReports({
+  repositoryId,
+  scanId,
+  dna,
+}: {
+  repositoryId: string;
+  scanId?: string;
+  dna: RepositoryDna;
+}) {
   const { backend } = useApp();
   const [theme, setTheme] = useState<ReportTheme>("professional");
   const [privacy, setPrivacy] = useState<PrivacyPreset>("local");
-  const source = useMemo(() => ({ backend, repositoryId, scanId, dna }), [backend, repositoryId, scanId, dna]);
+  const source = useMemo(
+    () => ({ backend, repositoryId, scanId, dna }),
+    [backend, repositoryId, scanId, dna],
+  );
   const scope = useMemo(() => ({ source, theme, privacy }), [source, theme, privacy]);
   const operation = useReportOperation<string | null>(scope);
   if (!backend) return null;
@@ -120,9 +198,16 @@ function StoredReports({ repositoryId, scanId, dna }: { repositoryId: string; sc
   const save = (format: SaveFormat) => {
     const saveReport = backend.saveReport;
     if (!saveReport) return;
-    operation.start("Saving report", () => asReportTask(nativeSaveGate(backend).run(() =>
-      saveReport.call(backend, repositoryId, format, options),
-    )), { cancellable: false, deadlineMs: null });
+    operation.start(
+      "Saving report",
+      () =>
+        asReportTask(
+          nativeSaveGate(backend).run(() =>
+            saveReport.call(backend, repositoryId, format, options),
+          ),
+        ),
+      { cancellable: false, deadlineMs: null },
+    );
   };
   return (
     <>
@@ -146,11 +231,20 @@ function StoredReports({ repositoryId, scanId, dna }: { repositoryId: string; sc
         {backend.saveReport ? (
           <div className="actions">
             {FORMATS.map(([format, , saveLabel]) => (
-              <button key={format} type="button" disabled={operation.state.status === "running"} onClick={() => save(format)}>
+              <button
+                key={format}
+                type="button"
+                disabled={operation.state.status === "running"}
+                onClick={() => save(format)}
+              >
                 {saveLabel}
               </button>
             ))}
-            <button type="button" disabled={operation.state.status === "running"} onClick={() => save("bundle")}>
+            <button
+              type="button"
+              disabled={operation.state.status === "running"}
+              onClick={() => save("bundle")}
+            >
               Save the full report folder…
             </button>
           </div>
@@ -169,7 +263,9 @@ function StoredReports({ repositoryId, scanId, dna }: { repositoryId: string; sc
             })}
           </ul>
         )}
-        {operation.state.status === "ready" && operation.state.value ? <Note>Saved to {operation.state.value}</Note> : null}
+        {operation.state.status === "ready" && operation.state.value ? (
+          <Note>Saved to {operation.state.value}</Note>
+        ) : null}
         <OperationNotice operation={operation} />
         <p className="muted">
           The full report folder (HTML, Markdown, JSON, CSV tables, and the card as SVG and PNG) is
@@ -183,7 +279,10 @@ function StoredReports({ repositoryId, scanId, dna }: { repositoryId: string; sc
         save={
           backend.saveCard
             ? (dark, png) =>
-                nativeSaveGate(backend).run(() => backend.saveCard?.(repositoryId, dark, png, scanId) ?? Promise.resolve(null))
+                nativeSaveGate(backend).run(
+                  () =>
+                    backend.saveCard?.(repositoryId, dark, png, scanId) ?? Promise.resolve(null),
+                )
             : undefined
         }
       />
@@ -204,9 +303,18 @@ function BrowserReports({ dna }: { dna: RepositoryDna }) {
   const operation = useReportOperation<string>(scope);
   const base = artifactFileName(dna).replace(/\.repodna$/, "");
   const make = (format: "html" | "markdown") => {
-    operation.start(`Making ${format.toUpperCase()} report`, () => renderReportTask(artifact, { format, theme, privacy }), {}, (text) => {
-      download(`${base}.${format === "html" ? "html" : "md"}`, text, format === "html" ? "text/html" : "text/markdown");
-    });
+    operation.start(
+      `Making ${format.toUpperCase()} report`,
+      () => renderReportTask(artifact, { format, theme, privacy }),
+      {},
+      (text) => {
+        download(
+          `${base}.${format === "html" ? "html" : "md"}`,
+          text,
+          format === "html" ? "text/html" : "text/markdown",
+        );
+      },
+    );
   };
   return (
     <>
@@ -231,10 +339,18 @@ function BrowserReports({ dna }: { dna: RepositoryDna }) {
           />
         </div>
         <div className="actions">
-          <button type="button" disabled={operation.state.status === "running"} onClick={() => make("html")}>
+          <button
+            type="button"
+            disabled={operation.state.status === "running"}
+            onClick={() => make("html")}
+          >
             Download the HTML report
           </button>
-          <button type="button" disabled={operation.state.status === "running"} onClick={() => make("markdown")}>
+          <button
+            type="button"
+            disabled={operation.state.status === "running"}
+            onClick={() => make("markdown")}
+          >
             Download the Markdown report
           </button>
           <button

@@ -33,11 +33,16 @@ export function useReportOperation<T>(source: unknown, discard?: (value: T) => v
     const active = controller.current;
     return active && active.source === source ? active.instance : null;
   };
-  const state: ReportOperationState<T> = snapshot.source === source ? snapshot.state : { status: "idle" };
+  const state: ReportOperationState<T> =
+    snapshot.source === source ? snapshot.state : { status: "idle" };
   return {
     state,
-    start: (label: string, make: () => ReportTask<T>, options?: OperationOptions, onReady?: (value: T) => void) =>
-      current()?.start(label, make, options, onReady) ?? false,
+    start: (
+      label: string,
+      make: () => ReportTask<T>,
+      options?: OperationOptions,
+      onReady?: (value: T) => void,
+    ) => current()?.start(label, make, options, onReady) ?? false,
     cancel: () => current()?.cancel() ?? false,
     reset: () => current()?.reset(),
   };

@@ -44,7 +44,8 @@ function rows(a: RepositoryDna, b: RepositoryDna): Row[] {
       measure,
       a: x !== null && Number.isFinite(x) ? format(x) : "Not available",
       b: y !== null && Number.isFinite(y) ? format(y) : "Not available",
-      difference: x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y) ? x - y : undefined,
+      difference:
+        x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y) ? x - y : undefined,
       format,
     });
   };
@@ -58,33 +59,120 @@ function rows(a: RepositoryDna, b: RepositoryDna): Row[] {
       .map((l) => l.name)
       .join(", "),
   );
-  count("Files", (d) => d.structure.totalFiles, thousands, (d) => d.structure.status === "analyzed");
-  count("Code lines", (d) => d.structure.codeLines, thousands, (d) => d.structure.status === "analyzed");
-  count("Languages", (d) => d.languages.languages.length, thousands, (d) => d.languages.status === "analyzed");
+  count(
+    "Files",
+    (d) => d.structure.totalFiles,
+    thousands,
+    (d) => d.structure.status === "analyzed",
+  );
+  count(
+    "Code lines",
+    (d) => d.structure.codeLines,
+    thousands,
+    (d) => d.structure.status === "analyzed",
+  );
+  count(
+    "Languages",
+    (d) => d.languages.languages.length,
+    thousands,
+    (d) => d.languages.status === "analyzed",
+  );
   text("Architecture", (d) => d.architecture.style);
-  count("Modules", (d) => d.architecture.modules.length, thousands, (d) => d.architecture.status === "analyzed");
-  count("Dependencies between modules", (d) => d.architecture.moduleEdges.length, thousands, (d) => d.architecture.status === "analyzed");
-  count("Dependency cycles", (d) => d.architecture.cycles.length, thousands, (d) => d.architecture.status === "analyzed");
-  count("Declared dependencies", (d) => d.dependencies.directCount, thousands, (d) => d.dependencies.status === "analyzed");
-  count("Commits", (d) => d.git.commitCount, thousands, (d) => d.git.status === "analyzed");
-  count("Contributors", (d) => d.git.ownership.contributors, thousands, (d) => d.git.status === "analyzed");
+  count(
+    "Modules",
+    (d) => d.architecture.modules.length,
+    thousands,
+    (d) => d.architecture.status === "analyzed",
+  );
+  count(
+    "Dependencies between modules",
+    (d) => d.architecture.moduleEdges.length,
+    thousands,
+    (d) => d.architecture.status === "analyzed",
+  );
+  count(
+    "Dependency cycles",
+    (d) => d.architecture.cycles.length,
+    thousands,
+    (d) => d.architecture.status === "analyzed",
+  );
+  count(
+    "Declared dependencies",
+    (d) => d.dependencies.directCount,
+    thousands,
+    (d) => d.dependencies.status === "analyzed",
+  );
+  count(
+    "Commits",
+    (d) => d.git.commitCount,
+    thousands,
+    (d) => d.git.status === "analyzed",
+  );
+  count(
+    "Contributors",
+    (d) => d.git.ownership.contributors,
+    thousands,
+    (d) => d.git.status === "analyzed",
+  );
   text("Activity", (d) =>
     d.git.commitCount > 0 ? d.git.activity.level.replace("-", " ") : "no history",
   );
-  count("Test files", (d) => d.tests.testFiles, thousands, (d) => d.tests.status === "analyzed");
-  count("Test lines share", (d) => d.tests.testRatio, (v) => percent(v), (d) => d.tests.status === "analyzed");
-  count("Documentation files", (d) => d.docs.docFiles, thousands, (d) => d.docs.status === "analyzed");
-  count("Average complexity", (d) => d.codeQuality.complexity.averageCyclomatic, decimal, (d) => d.codeQuality.status === "analyzed" && d.codeQuality.complexity.functionsAnalyzed > 0);
+  count(
+    "Test files",
+    (d) => d.tests.testFiles,
+    thousands,
+    (d) => d.tests.status === "analyzed",
+  );
+  count(
+    "Test lines share",
+    (d) => d.tests.testRatio,
+    (v) => percent(v),
+    (d) => d.tests.status === "analyzed",
+  );
+  count(
+    "Documentation files",
+    (d) => d.docs.docFiles,
+    thousands,
+    (d) => d.docs.status === "analyzed",
+  );
+  count(
+    "Average complexity",
+    (d) => d.codeQuality.complexity.averageCyclomatic,
+    decimal,
+    (d) => d.codeQuality.status === "analyzed" && d.codeQuality.complexity.functionsAnalyzed > 0,
+  );
   count(
     "Duplicated lines",
     (d) => d.codeQuality.duplication.ratio,
     (v) => percent(v),
-    (d) => d.codeQuality.duplication.status === "analyzed" && d.codeQuality.duplication.analyzedLines > 0,
+    (d) =>
+      d.codeQuality.duplication.status === "analyzed" &&
+      d.codeQuality.duplication.analyzedLines > 0,
   );
-  count("Critical findings", (d) => findingCounts(d).critical, thousands, (d) => !d.analysisMetadata.partial);
-  count("Warnings", (d) => findingCounts(d).warning, thousands, (d) => !d.analysisMetadata.partial);
-  count("Attention findings", (d) => findingCounts(d).attention, thousands, (d) => !d.analysisMetadata.partial);
-  count("Informational findings", (d) => findingCounts(d).info, thousands, (d) => !d.analysisMetadata.partial);
+  count(
+    "Critical findings",
+    (d) => findingCounts(d).critical,
+    thousands,
+    (d) => !d.analysisMetadata.partial,
+  );
+  count(
+    "Warnings",
+    (d) => findingCounts(d).warning,
+    thousands,
+    (d) => !d.analysisMetadata.partial,
+  );
+  count(
+    "Attention findings",
+    (d) => findingCounts(d).attention,
+    thousands,
+    (d) => !d.analysisMetadata.partial,
+  );
+  count(
+    "Informational findings",
+    (d) => findingCounts(d).info,
+    thousands,
+    (d) => !d.analysisMetadata.partial,
+  );
   text(
     "Analyzed",
     (d) => `${date(d.analysisMetadata.generatedAt)} (${d.analysisMetadata.profile})`,
@@ -110,9 +198,10 @@ function Picker({ onPick }: { onPick: (side: ComparisonSide) => void }) {
   const controller = useRef<ComparisonPickerController | null>(null);
   const origin = dataset?.origin;
   const repositoryId = origin?.kind === "stored" ? origin.repositoryId : null;
-  const currentScanId = origin?.kind === "stored"
-    ? origin.scanId ?? dataset?.dna.analysisMetadata.id
-    : dataset?.dna.analysisMetadata.id;
+  const currentScanId =
+    origin?.kind === "stored"
+      ? (origin.scanId ?? dataset?.dna.analysisMetadata.id)
+      : dataset?.dna.analysisMetadata.id;
   const history = useStoredHistory(backend, repositoryId);
 
   useEffect(() => {
@@ -134,10 +223,15 @@ function Picker({ onPick }: { onPick: (side: ComparisonSide) => void }) {
   const repositories = matchingRepositories(state.repositories, repositoryId, repositoryQuery);
   const repositoryChoices = pickerPage(repositories, repositoryPage, REPOSITORY_PAGE_SIZE);
   const compareFile = (file: File | undefined) => {
-    if (file) void controller.current?.select(file.name, async () => (await loadFile(file)).artifact);
+    if (file)
+      void controller.current?.select(file.name, async () => (await loadFile(file)).artifact);
   };
   const otherDemos = state.demos.filter(
-    (entry) => !(origin?.kind === "demo" && (origin.file ? origin.file === entry.file : origin.title === entry.title)),
+    (entry) =>
+      !(
+        origin?.kind === "demo" &&
+        (origin.file ? origin.file === entry.file : origin.title === entry.title)
+      ),
   );
 
   return (
@@ -146,10 +240,19 @@ function Picker({ onPick }: { onPick: (side: ComparisonSide) => void }) {
       description="Another analysis of this repository shows what changed; another repository shows how they differ."
     >
       {state.inventoryError ? <ErrorBox>{state.inventoryError}</ErrorBox> : null}
-      {state.inventoryError ? <button type="button" onClick={() => void controller.current?.loadInventory()}>Retry lists</button> : null}
+      {state.inventoryError ? (
+        <button type="button" onClick={() => void controller.current?.loadInventory()}>
+          Retry lists
+        </button>
+      ) : null}
       {state.selectionError ? <ErrorBox>{state.selectionError}</ErrorBox> : null}
       {state.selection ? (
-        <div role="status"><p>Opening {state.selection}…</p><button type="button" onClick={() => controller.current?.cancelSelection()}>Cancel selection</button></div>
+        <div role="status">
+          <p>Opening {state.selection}…</p>
+          <button type="button" onClick={() => controller.current?.cancelSelection()}>
+            Cancel selection
+          </button>
+        </div>
       ) : null}
       <div className={backend ? "grid two" : undefined}>
         {backend ? (
@@ -157,9 +260,15 @@ function Picker({ onPick }: { onPick: (side: ComparisonSide) => void }) {
             {repositoryId ? (
               <>
                 <h3>Other analyses of this repository</h3>
-                {history.loading && history.scans === null ? <p role="status">Loading stored history…</p> : null}
+                {history.loading && history.scans === null ? (
+                  <p role="status">Loading stored history…</p>
+                ) : null}
                 {history.error ? <ErrorBox>{history.error}</ErrorBox> : null}
-                {history.error && history.scans === null ? <button type="button" onClick={() => void history.refresh(repositoryId)}>Retry history</button> : null}
+                {history.error && history.scans === null ? (
+                  <button type="button" onClick={() => void history.refresh(repositoryId)}>
+                    Retry history
+                  </button>
+                ) : null}
                 {history.scans && !history.loading && scans.length === 0 && !history.cursor ? (
                   <p className="muted">There are no other stored analyses of it.</p>
                 ) : null}
@@ -175,7 +284,11 @@ function Picker({ onPick }: { onPick: (side: ComparisonSide) => void }) {
                       <button
                         type="button"
                         onClick={() =>
-                          void controller.current?.selectScan(repositoryId, scan, `analysis of ${date(scan.generatedAt)}`)
+                          void controller.current?.selectScan(
+                            repositoryId,
+                            scan,
+                            `analysis of ${date(scan.generatedAt)}`,
+                          )
                         }
                       >
                         Compare
@@ -183,35 +296,71 @@ function Picker({ onPick }: { onPick: (side: ComparisonSide) => void }) {
                     </li>
                   ))}
                 </ul>
-                {scanChoices.pages > 1 ? <PickerNavigation page={scanChoices.page} pages={scanChoices.pages} onPage={setScanPage} label="scan" /> : null}
-                {history.cursor ? <button type="button" disabled={history.loading} onClick={history.more}>{history.loading ? "Loading older analyses…" : "Load older analyses"}</button> : null}
-                {history.scans?.length ? <HistoryTrendPanel key={repositoryId} scans={history.scans} partial={Boolean(history.cursor || history.loading || history.error)} onSelect={(scan) => void controller.current?.selectScan(repositoryId, scan, `analysis of ${date(scan.generatedAt)}`)} /> : null}
+                {scanChoices.pages > 1 ? (
+                  <PickerNavigation
+                    page={scanChoices.page}
+                    pages={scanChoices.pages}
+                    onPage={setScanPage}
+                    label="scan"
+                  />
+                ) : null}
+                {history.cursor ? (
+                  <button type="button" disabled={history.loading} onClick={history.more}>
+                    {history.loading ? "Loading older analyses…" : "Load older analyses"}
+                  </button>
+                ) : null}
+                {history.scans?.length ? (
+                  <HistoryTrendPanel
+                    key={repositoryId}
+                    scans={history.scans}
+                    partial={Boolean(history.cursor || history.loading || history.error)}
+                    onSelect={(scan) =>
+                      void controller.current?.selectScan(
+                        repositoryId,
+                        scan,
+                        `analysis of ${date(scan.generatedAt)}`,
+                      )
+                    }
+                  />
+                ) : null}
               </>
             ) : null}
             <>
               <h3>Stored repositories</h3>
               {state.inventoryLoading ? <p role="status">Loading repositories…</p> : null}
               <label htmlFor="compare-repository-filter">Filter stored repositories</label>
-              <input id="compare-repository-filter" value={repositoryQuery} onChange={(event) => { setRepositoryQuery(event.target.value); setRepositoryPage(0); }} />
+              <input
+                id="compare-repository-filter"
+                value={repositoryQuery}
+                onChange={(event) => {
+                  setRepositoryQuery(event.target.value);
+                  setRepositoryPage(0);
+                }}
+              />
               {!state.inventoryLoading && repositories.length === 0 ? (
                 <p className="muted">No other stored repositories match.</p>
               ) : null}
               <ul className="list">
                 {repositoryChoices.items.map((repository) => (
-                    <li key={repository.id}>
-                      <span>{repository.name}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void controller.current?.selectRepository(repository)
-                        }
-                      >
-                        Compare
-                      </button>
-                    </li>
-                  ))}
+                  <li key={repository.id}>
+                    <span>{repository.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => void controller.current?.selectRepository(repository)}
+                    >
+                      Compare
+                    </button>
+                  </li>
+                ))}
               </ul>
-              {repositoryChoices.pages > 1 ? <PickerNavigation page={repositoryChoices.page} pages={repositoryChoices.pages} onPage={setRepositoryPage} label="repository" /> : null}
+              {repositoryChoices.pages > 1 ? (
+                <PickerNavigation
+                  page={repositoryChoices.page}
+                  pages={repositoryChoices.pages}
+                  onPage={setRepositoryPage}
+                  label="repository"
+                />
+              ) : null}
             </>
           </div>
         ) : null}
@@ -260,7 +409,10 @@ function Picker({ onPick }: { onPick: (side: ComparisonSide) => void }) {
                   <button
                     type="button"
                     onClick={() =>
-                      void controller.current?.select(entry.title, async () => (await loadDemo(entry)).artifact)
+                      void controller.current?.select(
+                        entry.title,
+                        async () => (await loadDemo(entry)).artifact,
+                      )
                     }
                   >
                     Compare
@@ -275,29 +427,51 @@ function Picker({ onPick }: { onPick: (side: ComparisonSide) => void }) {
   );
 }
 
-function PickerNavigation({ page, pages, onPage, label }: { page: number; pages: number; onPage: (page: number) => void; label: string }) {
+function PickerNavigation({
+  page,
+  pages,
+  onPage,
+  label,
+}: {
+  page: number;
+  pages: number;
+  onPage: (page: number) => void;
+  label: string;
+}) {
   return (
     <div className="actions" aria-label={`${label} pages`}>
-      <button type="button" disabled={page === 0} onClick={() => onPage(page - 1)}>Previous {label} page</button>
-      <span>Page {page + 1} of {pages}</span>
-      <button type="button" disabled={page + 1 >= pages} onClick={() => onPage(page + 1)}>Next {label} page</button>
+      <button type="button" disabled={page === 0} onClick={() => onPage(page - 1)}>
+        Previous {label} page
+      </button>
+      <span>
+        Page {page + 1} of {pages}
+      </span>
+      <button type="button" disabled={page + 1 >= pages} onClick={() => onPage(page + 1)}>
+        Next {label} page
+      </button>
     </div>
   );
 }
 
 export function Compare() {
   const { dna, origin } = useDataset();
-  const [selection, setSelection] = useState<{ current: RepositoryDna; side: ComparisonSide; assumeSame: boolean } | null>(null);
+  const [selection, setSelection] = useState<{
+    current: RepositoryDna;
+    side: ComparisonSide;
+    assumeSame: boolean;
+  } | null>(null);
   const active = selection?.current === dna ? selection : null;
   const other = active?.side ?? null;
   const assumeSame = active?.assumeSame ?? false;
   const table = useMemo(() => (other ? rows(dna, other.dna) : []), [dna, other]);
-  const relation = other ? repositoryRelation(
-    dna,
-    other.dna,
-    origin.kind === "stored" ? origin.repositoryId : null,
-    other.repositoryId,
-  ) : null;
+  const relation = other
+    ? repositoryRelation(
+        dna,
+        other.dna,
+        origin.kind === "stored" ? origin.repositoryId : null,
+        other.repositoryId,
+      )
+    : null;
   const same = relation?.relation === "same" || (relation?.relation === "unknown" && assumeSame);
   const thisLabel = same ? "This analysis" : dna.identity.name;
   const otherLabel = other ? (same ? other.label : other.dna.identity.name) : "";
@@ -324,7 +498,13 @@ export function Compare() {
           {relation ? <p className="muted">{relation.reason}</p> : null}
           {relation?.relation === "unknown" ? (
             <label>
-              <input type="checkbox" checked={assumeSame} onChange={(event) => { if (active) setSelection({ ...active, assumeSame: event.target.checked }); }} />
+              <input
+                type="checkbox"
+                checked={assumeSame}
+                onChange={(event) => {
+                  if (active) setSelection({ ...active, assumeSame: event.target.checked });
+                }}
+              />
               Treat these snapshots as the same repository for the change view
             </label>
           ) : null}
@@ -377,7 +557,13 @@ export function Compare() {
               />
             </Panel>
           </div>
-          {same ? <AnalysisChanges key={other.dna.analysisMetadata.id} current={dna} baseline={other.dna} /> : null}
+          {same ? (
+            <AnalysisChanges
+              key={other.dna.analysisMetadata.id}
+              current={dna}
+              baseline={other.dna}
+            />
+          ) : null}
         </>
       ) : (
         <Picker onPick={(side) => setSelection({ current: dna, side, assumeSame: false })} />

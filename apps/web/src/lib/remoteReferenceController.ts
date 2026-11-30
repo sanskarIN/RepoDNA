@@ -2,7 +2,10 @@ import type { SourceReference, SourceReferences, SourceRefQuery } from "./backen
 import { browserClock, errorMessage, RequestScope, type RequestClock } from "./requestDeadline";
 
 export type ReferenceKind = SourceReference["kind"];
-export type DiscoverReferences = (input: string, query?: SourceRefQuery) => Promise<SourceReferences>;
+export type DiscoverReferences = (
+  input: string,
+  query?: SourceRefQuery,
+) => Promise<SourceReferences>;
 export const REFERENCE_REQUEST_DEADLINE = 25_000;
 export const REFERENCE_PAGE_SIZE = 150;
 
@@ -126,8 +129,10 @@ export class RemoteReferenceController {
     // retain a selected reference across an advertisement refresh.
     this.update({ loading: true, error: null, selected: "" });
     try {
-      const listing = await request.run("Remote reference discovery", REFERENCE_REQUEST_DEADLINE, () =>
-        scope ? this.discover(this.input, scope) : this.discover(this.input),
+      const listing = await request.run(
+        "Remote reference discovery",
+        REFERENCE_REQUEST_DEADLINE,
+        () => (scope ? this.discover(this.input, scope) : this.discover(this.input)),
       );
       if (this.current(request)) {
         this.update({ listing, scope, page: 0, selected: "", loading: false });
