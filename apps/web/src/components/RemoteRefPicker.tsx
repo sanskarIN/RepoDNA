@@ -47,11 +47,7 @@ export function RemoteRefPicker({ input, discover, disabled, onSelect }: Props) 
   return (
     <div className="panel" aria-label="Remote branch and tag discovery">
       <div className="actions">
-        <button
-          type="button"
-          disabled={locked}
-          onClick={() => void controller.current?.load()}
-        >
+        <button type="button" disabled={locked} onClick={() => void controller.current?.load()}>
           {loading ? "Checking remote…" : "Find branches and tags"}
         </button>
       </div>
@@ -136,7 +132,9 @@ export function RemoteRefPicker({ input, discover, disabled, onSelect }: Props) 
               >
                 Previous references
               </button>
-              <span>Page {page.page + 1} of {page.pages}</span>
+              <span>
+                Page {page.page + 1} of {page.pages}
+              </span>
               <button
                 type="button"
                 disabled={locked || page.page + 1 >= page.pages}
@@ -148,9 +146,7 @@ export function RemoteRefPicker({ input, discover, disabled, onSelect }: Props) 
           ) : null}
           <p role="status">
             {page.total} matching {kind === "branch" ? "branches" : "tags"}.
-            {!page.complete
-              ? " Listing limited; search the remote or enter a name manually."
-              : ""}
+            {!page.complete ? " Listing limited; search the remote or enter a name manually." : ""}
           </p>
           {scope ? (
             <p className="muted">

@@ -23,13 +23,17 @@ export type EngineTask<T> = WorkerTask<T>;
 type Output = WorkerOutput;
 
 const queue = new WorkerQueue({
-  create: () => new Worker(new URL("./worker.ts", import.meta.url), {
-    type: "module",
-    name: "RepoDNA analysis",
-  }),
+  create: () =>
+    new Worker(new URL("./worker.ts", import.meta.url), {
+      type: "module",
+      name: "RepoDNA analysis",
+    }),
 });
 
-function request(body: WorkerBody, onProgress?: (event: ProgressEvent) => void): EngineTask<Output> {
+function request(
+  body: WorkerBody,
+  onProgress?: (event: ProgressEvent) => void,
+): EngineTask<Output> {
   const wasm = catalog.wasmUrl(document.baseURI);
   return queue.request(body, wasm, onProgress);
 }
@@ -83,14 +87,32 @@ export function renderReport(artifact: string, options: ReportRequest): Promise<
 }
 
 /** The Project DNA card of the analysis `artifact`, as SVG markup or PNG bytes. */
-export function renderCardTask(artifact: string, dark: boolean, png: true): EngineTask<Uint8Array<ArrayBuffer>>;
+export function renderCardTask(
+  artifact: string,
+  dark: boolean,
+  png: true,
+): EngineTask<Uint8Array<ArrayBuffer>>;
 export function renderCardTask(artifact: string, dark: boolean, png?: false): EngineTask<string>;
-export function renderCardTask(artifact: string, dark: boolean, png = false): EngineTask<string | Uint8Array<ArrayBuffer>> {
+export function renderCardTask(
+  artifact: string,
+  dark: boolean,
+  png = false,
+): EngineTask<string | Uint8Array<ArrayBuffer>> {
   const task = request({ kind: "card", artifact, dark, png });
   return { result: task.result.then(({ output }) => output), cancel: task.cancel };
 }
-export function renderCard(artifact: string, dark: boolean, png: true): Promise<Uint8Array<ArrayBuffer>>;
+export function renderCard(
+  artifact: string,
+  dark: boolean,
+  png: true,
+): Promise<Uint8Array<ArrayBuffer>>;
 export function renderCard(artifact: string, dark: boolean, png?: false): Promise<string>;
-export function renderCard(artifact: string, dark: boolean, png = false): Promise<string | Uint8Array<ArrayBuffer>> {
-  return png ? renderCardTask(artifact, dark, true).result : renderCardTask(artifact, dark, false).result;
+export function renderCard(
+  artifact: string,
+  dark: boolean,
+  png = false,
+): Promise<string | Uint8Array<ArrayBuffer>> {
+  return png
+    ? renderCardTask(artifact, dark, true).result
+    : renderCardTask(artifact, dark, false).result;
 }

@@ -28,8 +28,16 @@ export type FinishedAnalysis = Extract<BrowserAnalysis, { phase: "finished" }>;
 export type RunningAnalysis = Extract<BrowserAnalysis, { phase: "running" }>;
 
 export interface BrowserSessionDependencies {
-  start(input: AnalysisInput, profile: Profile, onProgress: (event: ProgressEvent) => void): WorkerTask<BrowserAnalysisFile>;
-  list(folder: FileSystemDirectoryEntry, onCount: (files: number) => void, options: FolderTraversalOptions): Promise<AnalysisInput | null>;
+  start(
+    input: AnalysisInput,
+    profile: Profile,
+    onProgress: (event: ProgressEvent) => void,
+  ): WorkerTask<BrowserAnalysisFile>;
+  list(
+    folder: FileSystemDirectoryEntry,
+    onCount: (files: number) => void,
+    options: FolderTraversalOptions,
+  ): Promise<AnalysisInput | null>;
   now(): number;
 }
 interface Operation {
@@ -45,10 +53,15 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 function counter(value: number): number {
-  return Number.isFinite(value) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(value))) : 0;
+  return Number.isFinite(value)
+    ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(value)))
+    : 0;
 }
 /** Preserve the prior public helper and bound unsafe progress counter values. */
-export function normalizeFileProgress(done: number, total: number): { done: number; total: number } {
+export function normalizeFileProgress(
+  done: number,
+  total: number,
+): { done: number; total: number } {
   const limit = counter(total);
   return { done: Math.min(counter(done), limit), total: limit };
 }
@@ -56,7 +69,8 @@ export function normalizeFileProgress(done: number, total: number): { done: numb
 /** Portable analysis filename. Truncate by Unicode code point and UTF-8 bytes,
  * not UTF-16 units: never produce a broken surrogate pair or overlong name. */
 export function analysisFileName(name: string): string {
-  let stem = name.replace(/\.(zip|tar|tar\.gz|tgz)$/i, "")
+  let stem = name
+    .replace(/\.(zip|tar|tar\.gz|tgz)$/i, "")
     .replace(/[\\/\x00-\x1f\x7f<>:"|?*]/g, "-")
     .replace(/[. ]+$/g, "");
   const encoder = new TextEncoder();
@@ -97,8 +111,10 @@ export function applyProgress(state: RunningAnalysis, event: ProgressEvent): Run
     return { ...state, stage: event.stage, done: 0, total: 0 };
   }
   if (existing !== -1) return state;
-  const stages: [string, string][] = state.stages.length < MAX_PROGRESS_STAGES
-    ? [...state.stages, [event.stage, event.status]] : state.stages;
+  const stages: [string, string][] =
+    state.stages.length < MAX_PROGRESS_STAGES
+      ? [...state.stages, [event.stage, event.status]]
+      : state.stages;
   if (state.stage === event.stage) return { ...state, stage: null, stages, done: 0, total: 0 };
   // Some stages are skipped without a preceding start. Do not clear a
   // different active stage merely because this status arrived out of order.
@@ -117,14 +133,24 @@ export class BrowserSession {
 
   constructor(private readonly dependencies: BrowserSessionDependencies) {}
 
-  get state(): BrowserAnalysis { return this.snapshot; }
-  get profile(): Profile { return this.selectedProfile; }
-  setProfile(profile: Profile): void { this.selectedProfile = profile; }
-  get busy(): boolean { return this.active !== null || this.consuming; }
+  get state(): BrowserAnalysis {
+    return this.snapshot;
+  }
+  get profile(): Profile {
+    return this.selectedProfile;
+  }
+  setProfile(profile: Profile): void {
+    this.selectedProfile = profile;
+  }
+  get busy(): boolean {
+    return this.active !== null || this.consuming;
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
   private publish(next: BrowserAnalysis): void {
     if (this.snapshot === next) return;
@@ -133,10 +159,16 @@ export class BrowserSession {
     // does not unexpectedly invoke a new listener within the same update.
     for (const listener of [...this.listeners]) {
       if (!this.listeners.has(listener)) continue;
-      try { listener(); } catch { /* A view subscriber cannot strand the worker. */ }
+      try {
+        listener();
+      } catch {
+        /* A view subscriber cannot strand the worker. */
+      }
     }
   }
-  private current(operation: Operation): boolean { return this.active === operation; }
+  private current(operation: Operation): boolean {
+    return this.active === operation;
+  }
   private reserve(name: string, profile: Profile): Operation | null {
     if (this.busy) return null;
     const operation: Operation = { name, profile, listing: null, task: null };
@@ -151,9 +183,12 @@ export class BrowserSession {
     this.publish(next);
   }
   private failed(operation: Operation, reason: unknown): void {
-    this.finish(operation, reason instanceof CancelledError
-      ? { phase: "cancelled", name: operation.name }
-      : { phase: "failed", name: operation.name, message: message(reason) });
+    this.finish(
+      operation,
+      reason instanceof CancelledError
+        ? { phase: "cancelled", name: operation.name }
+        : { phase: "failed", name: operation.name, message: message(reason) },
+    );
   }
   private progress(operation: Operation, event: ProgressEvent): void {
     if (this.current(operation) && this.snapshot.phase === "running") {
@@ -164,17 +199,24 @@ export class BrowserSession {
     if (!this.current(operation)) return;
     const name = input.kind === "folder" ? input.name : input.file.name;
     const next: RunningAnalysis = {
-      phase: "running", name,
+      phase: "running",
+      name,
       files: input.kind === "folder" ? input.files.length : null,
       bytes: input.kind === "folder" ? input.bytes : input.file.size,
-      startedAt: this.dependencies.now(), stages: [], stage: null, done: 0, total: 0,
+      startedAt: this.dependencies.now(),
+      stages: [],
+      stage: null,
+      done: 0,
+      total: 0,
     };
     operation.listing = null;
     this.publish(next);
     if (!this.current(operation)) return;
     let task: WorkerTask<BrowserAnalysisFile>;
     try {
-      task = this.dependencies.start(input, operation.profile, (event) => this.progress(operation, event));
+      task = this.dependencies.start(input, operation.profile, (event) =>
+        this.progress(operation, event),
+      );
     } catch (reason) {
       this.failed(operation, reason);
       return;
@@ -183,7 +225,11 @@ export class BrowserSession {
     // rejection handler before cancelling a task we can no longer own.
     if (!this.current(operation)) {
       void task.result.catch(() => undefined);
-      try { task.cancel(); } catch { /* Already abandoned. */ }
+      try {
+        task.cancel();
+      } catch {
+        /* Already abandoned. */
+      }
       return;
     }
     operation.task = task;
@@ -194,7 +240,12 @@ export class BrowserSession {
           this.failed(operation, new Error("The browser analysis returned an invalid result."));
           return;
         }
-        this.finish(operation, { phase: "finished", name: analysisFileName(name), text: file.text, size: file.size });
+        this.finish(operation, {
+          phase: "finished",
+          name: analysisFileName(name),
+          text: file.text,
+          size: file.size,
+        });
       },
       (reason: unknown) => {
         if (this.current(operation) && operation.task === task) this.failed(operation, reason);
@@ -215,11 +266,16 @@ export class BrowserSession {
     this.publish({ phase: "listing", name: folder.name, files: 0 });
     if (!this.current(operation)) return;
     try {
-      const input = await this.dependencies.list(folder, (files) => {
-        if (!this.current(operation) || this.snapshot.phase !== "listing") return;
-        const count = Math.max(this.snapshot.files, counter(files));
-        if (count !== this.snapshot.files) this.publish({ phase: "listing", name: folder.name, files: count });
-      }, { signal: controller.signal });
+      const input = await this.dependencies.list(
+        folder,
+        (files) => {
+          if (!this.current(operation) || this.snapshot.phase !== "listing") return;
+          const count = Math.max(this.snapshot.files, counter(files));
+          if (count !== this.snapshot.files)
+            this.publish({ phase: "listing", name: folder.name, files: count });
+        },
+        { signal: controller.signal },
+      );
       if (!this.current(operation)) return;
       if (!input) {
         this.failed(operation, new Error("The folder has no files to analyze."));
@@ -227,7 +283,8 @@ export class BrowserSession {
       }
       this.start(operation, input);
     } catch (reason) {
-      if (this.current(operation)) this.failed(operation, new Error(`The folder could not be read: ${message(reason)}`));
+      if (this.current(operation))
+        this.failed(operation, new Error(`The folder could not be read: ${message(reason)}`));
     }
   }
 
@@ -241,7 +298,11 @@ export class BrowserSession {
     operation.listing = null;
     operation.task = null;
     listing?.abort();
-    try { task?.cancel(); } catch { /* The abandoned task no longer owns state. */ }
+    try {
+      task?.cancel();
+    } catch {
+      /* The abandoned task no longer owns state. */
+    }
     // If cancellation synchronously caused a new operation, preserve it.
     if (!this.active) this.publish({ phase: "cancelled", name: operation.name });
   }
@@ -259,9 +320,13 @@ export class BrowserSession {
     if (this.snapshot !== expected || this.busy) return false;
     this.consuming = true;
     let error: string | null = null;
-    try { open(expected); }
-    catch (reason) { error = message(reason); }
-    finally { this.consuming = false; }
+    try {
+      open(expected);
+    } catch (reason) {
+      error = message(reason);
+    } finally {
+      this.consuming = false;
+    }
     if (error !== null) {
       this.publish({ phase: "failed", name: expected.name, message: error });
       return false;
