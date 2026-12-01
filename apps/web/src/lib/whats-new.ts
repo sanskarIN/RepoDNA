@@ -41,11 +41,7 @@ export function releaseNotes(changelog: string, version: string, maximum = 6): R
       flush();
       if (highlights.length >= limit) break;
       pending = line.slice(2);
-    } else if (
-      pending !== null &&
-      /^[ \t]{2,}\S/.test(line) &&
-      !/^[ \t]+[-*+]\s/.test(line)
-    ) {
+    } else if (pending !== null && /^[ \t]{2,}\S/.test(line) && !/^[ \t]+[-*+]\s/.test(line)) {
       pending += " " + line.trim();
     } else {
       flush();
