@@ -18,18 +18,37 @@ export function releaseNotes(changelog: string, version: string, maximum = 6): R
   const title = lines[start] ?? "";
   const date = title.startsWith(heading + " - ") ? title.slice(heading.length + 3).trim() : null;
   const highlights: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("## [")) break;
-    if (!line.startsWith("- ")) continue;
-    // Render as text, not HTML: changelog Markdown is never an injection surface.
-    const text = line
-      .slice(2)
+  const limit = maximum === Infinity ? Number.MAX_SAFE_INTEGER : Math.floor(maximum);
+  if (!Number.isFinite(limit) || limit <= 0) return { version, date, highlights };
+
+  // A changelog bullet may wrap across multiple indented Markdown lines.
+  // Read each complete bullet instead of silently truncating release highlights.
+  let pending: string | null = null;
+  const flush = () => {
+    if (pending === null || highlights.length >= limit) return;
+    // Changelog is trusted bundled text, but never interpret it as HTML.
+    const text = pending
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/[\u0060*]/g, "")
+      .replace(/\s+/g, " ")
       .trim();
     if (text) highlights.push(text);
-    if (highlights.length === Math.max(0, maximum)) break;
+    pending = null;
+  };
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## [")) break;
+    if (line.startsWith("- ")) {
+      flush();
+      if (highlights.length >= limit) break;
+      pending = line.slice(2);
+    } else if (pending !== null && /^[ \t]{2,}\S/.test(line) && !/^[ \t]+[-*+]\s/.test(line)) {
+      pending += " " + line.trim();
+    } else {
+      flush();
+      if (highlights.length >= limit) break;
+    }
   }
+  flush();
   return { version, date, highlights };
 }
 

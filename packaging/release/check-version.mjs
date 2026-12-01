@@ -203,7 +203,7 @@ if (publish) {
   const notes = lines.slice(start + 1, next < 0 ? undefined : next).join('\n');
   assert.doesNotMatch(
     notes,
-    /\b(?:not released|candidate preparation date|trial candidate|do not publish)\b/i,
+    /\b(?:not released|candidate preparation date|(?:trial|feature|release) candidate|do not publish)\b/i,
     'published release notes must not contain provisional release wording',
   );
   assert.match(notes, /^- .+/m, 'published release notes must include an actual change');
