@@ -6,7 +6,7 @@ All notable changes to RepoDNA are documented in this file. The format is based 
 
 ## [Unreleased]
 
-Changes after the v1.6.0 feature candidate will be documented here.
+Changes after v1.6.0 will be documented here.
 
 ## [1.6.0] - 2026-12-01
 
@@ -49,7 +49,7 @@ and browser-retention fixes already published in the v1.5.x maintenance line.
   GitHub folder links with hidden directories such as `.github` and
   percent-encoded spaces are supported without weakening explicit Git ref
   validation; traversal and control characters remain rejected.
-  Included in this feature candidate, but not in v1.5.1 or v1.5.2 maintenance installers.
+  Included in v1.6.0, but not in v1.5.1 or v1.5.2 maintenance installers.
 
 - Show the checked-out Git branch in the Overview and History views when
   available, distinguishing the analyzed checkout from the remote default (#228).

@@ -118,6 +118,20 @@ test('publication rejects explicit unreleased notices even with a valid date', (
   assert.match(result.stderr, /published release notes must not contain provisional release wording/);
 });
 
+test('publication rejects provisional feature-candidate wording in the selected notes', (t) => {
+  const root = finalizedFixture(t);
+  const path = join(root, 'CHANGELOG.md');
+  const contents = readFileSync(path, 'utf8');
+  writeFileSync(path, contents.replace(
+    '- Verified release notes for tests.',
+    '- Included in this feature candidate.',
+  ));
+  assert.equal(check(root).status, 0, 'provisional notes are allowed for branch trials');
+  const result = check(root, ['--publish']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /published release notes must not contain provisional release wording/);
+});
+
 test('publication requires an actual change rather than an empty section', (t) => {
   const root = finalizedFixture(t);
   const path = join(root, 'CHANGELOG.md');

@@ -8,7 +8,7 @@ export function ReleaseHighlights({ version = __REPODNA_VERSION__ }: { version?:
   return (
     <div className="release-highlights">
       <p className="muted">
-        {notes.date ? `Released ${notes.date}` : "Changes included with this installation."}
+        {notes.date ? `Release notes dated ${notes.date}` : "Changes included with this installation."}
       </p>
       {notes.highlights.length > 0 ? (
         <ul className="evidence">

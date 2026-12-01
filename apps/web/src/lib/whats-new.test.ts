@@ -36,6 +36,25 @@ describe("What's New release content", () => {
     });
   });
 
+  it("preserves wrapped changelog highlights and limits them to the installed version", () => {
+    const notes = `## [Unreleased]
+- Future changes.
+## [1.6.0] - 2026-12-01
+### Feature highlights
+- Compare repository versions and provide useful insights,
+  without claiming evidence that was not collected.
+- [Review locally](https://example.com/docs) with safe exports.
+## [1.5.5] - 2026-11-28
+- Already shipped.`;
+    expect(releaseNotes(notes, "1.6.0").highlights).toEqual([
+      "Compare repository versions and provide useful insights, without claiming evidence that was not collected.",
+      "Review locally with safe exports.",
+    ]);
+    expect(releaseNotes(notes, "1.6.0", 1).highlights).toHaveLength(1);
+    expect(releaseNotes(notes, "1.6.0", 1.9).highlights).toHaveLength(1);
+    expect(releaseNotes(notes, "1.6.0", Number.NaN).highlights).toHaveLength(0);
+  });
+
   it("supports old releases, absent sections and a maximum number of highlights", () => {
     expect(releaseNotes(changelog, "1.4.2").highlights).toEqual(["An earlier fix."]);
     expect(releaseNotes(changelog, "2.0.0").highlights).toEqual([]);
