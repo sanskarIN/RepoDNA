@@ -199,14 +199,14 @@ if (publish) {
 
   // Never mix an earlier Unreleased section or a later version's notes into
   // the actual published version, even if that text mentions the heading.
-  const next = lines.findIndex((line, index) => index > start && line.startsWith('## ['));
+  const next = lines.findIndex((line, index) => index > start && /^ {0,3}##(?:[ \t]+|$)/.test(line));
   const notes = lines.slice(start + 1, next < 0 ? undefined : next).join('\n');
   assert.doesNotMatch(
     notes,
     /\b(?:not released|candidate preparation date|(?:trial|feature|release) candidate|do not publish)\b/i,
     'published release notes must not contain provisional release wording',
   );
-  assert.match(notes, /^- .+/m, 'published release notes must include an actual change');
+  assert.match(notes, /^- [ \t]*\S/m, 'published release notes must include an actual change');
 }
 
 console.log(
