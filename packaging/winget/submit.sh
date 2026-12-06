@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Create one upstream PR per package, with explicit commit author/committer email.
-set -euo pipefail
+set -Eeuo pipefail
+
+trap 'echo "::error::Submission failed at line $LINENO (exit code $?)" >&2' ERR
 root="$1"
 tag="$2"
 if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
