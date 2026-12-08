@@ -201,9 +201,17 @@ fn linguist_attributes(files: &[DiscoveredFile]) -> (LinguistAttributes, Vec<Str
         let Some(text) = content.text.as_deref() else {
             continue;
         };
-        let before = attributes.clone();
+        // Rules are only appended. A total length comparison avoids copying
+        // every rule retained from earlier directories to detect a new one.
+        let count_rules = |attrs: &LinguistAttributes| {
+            attrs.generated.len()
+                + attrs.vendored.len()
+                + attrs.documentation.len()
+                + attrs.first_party.len()
+        };
+        let before = count_rules(&attributes);
         attributes.add_file(paths::parent(&file.path), text);
-        if attributes != before {
+        if count_rules(&attributes) != before {
             used.push(file.path.clone());
         }
     }
@@ -557,6 +565,34 @@ mod tests {
 
     fn all_stages() -> StageSet {
         StageSet::of(&Stage::ALL)
+    }
+
+    #[test]
+    fn reports_only_attribute_files_that_contribute_linguist_rules() {
+        let result = scan(
+            &[
+                (".gitattributes", "*.rs text eol=lf\n"),
+                (
+                    "src/.gitattributes",
+                    "gen.rs linguist-generated\ngen.rs linguist-generated\n",
+                ),
+                ("src/docs/.gitattributes", "*.md linguist-documentation\n"),
+                ("src/docs/readme.md", "# Docs\n"),
+                ("src/gen.rs", "fn f() {}\n"),
+            ],
+            all_stages(),
+        );
+        assert_eq!(
+            result.attribute_files,
+            vec!["src/.gitattributes", "src/docs/.gitattributes"]
+        );
+        assert!(
+            result
+                .files
+                .iter()
+                .any(|file| file.record.path == "src/gen.rs"
+                    && file.record.category == FileCategory::Generated)
+        );
     }
 
     #[test]
