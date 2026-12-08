@@ -23,11 +23,15 @@ test("the npm gate checks real tarball contents, JSON stdout and exit status", {
     mkdirSync(join(binaries, target), { recursive: true });
     writeFileSync(path, "#!/bin/sh\nexit 1\n");
   }
-  const analyze = `case "$1" in
+  const analyze = `case "$0" in
+  */node_modules/*) id=installed; elapsed=2 ;;
+  *) id=direct; elapsed=1 ;;
+esac
+case "$1" in
   --version) printf '%s\\n' 'repodna ${version}' ;;
   analyze)
     test -f "$2/src/lib.rs" || exit 6
-    printf '%s\\n' '{"identity":{"name":"sample café"},"languages":{"primary":["rust"]}}' ;;
+    printf '{"identity":{"name":"sample café"},"languages":{"primary":["rust"]},"metrics":{"files":2},"analysisMetadata":{"id":"%s","durationMs":%s}}\\n' "$id" "$elapsed" ;;
   *) printf '%s\\n' 'unknown command' >&2; exit 2 ;;
 esac\n`;
   const native = join(binaries, "x86_64-unknown-linux-musl", "repodna");
@@ -36,16 +40,31 @@ esac\n`;
     build({ version, out, binaries });
     return spawnSync("bash", [check, "stage"], { cwd: dir, encoding: "utf8", timeout: 60_000 });
   }
-  writeFileSync(native, "#!/bin/sh\n" + analyze);
-  chmodSync(native, 0o755);
+  function stage(source) {
+    writeFileSync(native, "#!/bin/sh\n" + source);
+    chmodSync(native, 0o755);
+  }
+  stage(analyze);
   const good = run();
   assert.equal(good.error, undefined);
   assert.equal(good.status, 0, good.stderr);
   assert.match(good.stdout, /repodna 9\.8\.7 analyzed the fixture successfully/);
 
-  writeFileSync(native, "#!/bin/sh\n" + analyze.replace("exit 2", "exit 0"));
+  stage(analyze.replace("exit 2", "exit 0"));
   const wrongExit = run();
   assert.equal(wrongExit.error, undefined);
   assert.equal(wrongExit.status, 1, wrongExit.stderr);
   assert.match(wrongExit.stderr, /unexpectedly accepted an invalid command/);
+
+  stage(analyze.replace('"files":2', '"files":%s').replace('"$id" "$elapsed"', '"$elapsed" "$id" "$elapsed"'));
+  const wrongReport = run();
+  assert.equal(wrongReport.error, undefined);
+  assert.equal(wrongReport.status, 1, wrongReport.stderr);
+  assert.match(wrongReport.stderr, /analysis differs from the staged binary/);
+
+  stage(analyze.replace("'unknown command'", '"unknown command ($id)"'));
+  const wrongDiagnostic = run();
+  assert.equal(wrongDiagnostic.error, undefined);
+  assert.equal(wrongDiagnostic.status, 1, wrongDiagnostic.stderr);
+  assert.match(wrongDiagnostic.stderr, /changed the invalid-command diagnostic/);
 });

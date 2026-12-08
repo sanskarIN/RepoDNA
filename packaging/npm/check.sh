@@ -44,6 +44,7 @@ prefix="$work/prefix"
 npm "${npm_args[@]}" install --global --prefix "$prefix" --bin-links --include=optional \
   "$launcher_tgz" "$platform_tgz"
 command="$prefix/bin/repodna"
+direct="$dir/repodna-linux-x64/bin/repodna"
 actual=$("$command" --version)
 if [ "$actual" != "repodna $version" ]; then
   printf 'Installed CLI returned unexpected version: %s (expected repodna %s)\n' "$actual" "$version" >&2
@@ -54,25 +55,55 @@ sample="$work/sample café"
 mkdir -p "$sample/src"
 printf 'pub fn add(a: i32, b: i32) -> i32 { a + b }\n' > "$sample/src/lib.rs"
 printf '[package]\nname = "repodna-npm-smoke"\nversion = "0.1.0"\n' > "$sample/Cargo.toml"
-"$command" analyze "$sample" --profile quick --format json --quiet --no-store \
-  --no-user-config --no-project-config > "$work/native.repodna"
-node --input-type=module -e '
-  import { readFileSync } from "node:fs";
-  const dna = JSON.parse(readFileSync(process.argv[1], "utf8"));
-  if (dna.identity.name !== "sample café" || dna.languages.primary[0] !== "rust") {
-    throw new Error("Installed CLI did not analyze the Unicode-path sample correctly.");
-  }
-' "$work/native.repodna"
-# The npm shim must preserve nonzero CLI exits and actionable errors too.
-if "$command" repodna-smoke-unknown-command >"$work/invalid.stdout" 2>"$work/invalid.stderr"; then
-  printf 'Installed CLI unexpectedly accepted an invalid command.\n' >&2
+analysis_args=(analyze "$sample" --profile quick --format json --quiet --no-store
+  --no-user-config --no-project-config)
+"$command" "${analysis_args[@]}" >"$work/npm.repodna" 2>"$work/npm-analyze.stderr"
+"$direct" "${analysis_args[@]}" >"$work/direct.repodna" 2>"$work/direct-analyze.stderr"
+if ! cmp -s "$work/npm-analyze.stderr" "$work/direct-analyze.stderr"; then
+  printf 'Installed CLI changed analysis stderr relative to the staged binary.\n' >&2
   exit 1
-else
-  status=$?
-  if [ "$status" -ne 2 ] || [ -s "$work/invalid.stdout" ] || [ ! -s "$work/invalid.stderr" ]; then
-    printf 'Installed CLI did not preserve the expected error channel or exit status.\n' >&2
+fi
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import { readFileSync } from "node:fs";
+  function load(path) {
+    const dna = JSON.parse(readFileSync(path, "utf8"));
+    if (dna.identity.name !== "sample café" || dna.languages.primary[0] !== "rust") {
+      throw new Error("CLI did not analyze the Unicode-path sample correctly.");
+    }
+    // Exclude only session identity, clock values, and elapsed times. Findings,
+    // fingerprints, configuration, and all other report fields still must agree.
+    const metadata = dna.analysisMetadata;
+    if (metadata) {
+      delete metadata.id;
+      delete metadata.generatedAt;
+      delete metadata.durationMs;
+      for (const analyzer of metadata.analyzers ?? []) delete analyzer.durationMs;
+      for (const source of metadata.dataSources ?? []) delete source.accessedAt;
+    }
+    return dna;
+  }
+  assert.deepStrictEqual(load(process.argv[1]), load(process.argv[2]),
+    "Installed CLI analysis differs from the staged binary.");
+' "$work/npm.repodna" "$work/direct.repodna"
+
+# Qualify the status and diagnostic bytes as well as where they are written.
+for lane in npm direct; do
+  if [ "$lane" = npm ]; then binary=$command; else binary=$direct; fi
+  if "$binary" repodna-smoke-unknown-command >"$work/$lane-invalid.stdout" 2>"$work/$lane-invalid.stderr"; then
+    printf '%s CLI unexpectedly accepted an invalid command.\n' "$lane" >&2
     exit 1
+  else
+    status=$?
+    if [ "$status" -ne 2 ] || [ -s "$work/$lane-invalid.stdout" ] || [ ! -s "$work/$lane-invalid.stderr" ]; then
+      printf '%s CLI did not preserve the expected error channel or exit status.\n' "$lane" >&2
+      exit 1
+    fi
   fi
+done
+if ! cmp -s "$work/npm-invalid.stderr" "$work/direct-invalid.stderr"; then
+  printf 'Installed CLI changed the invalid-command diagnostic.\n' >&2
+  exit 1
 fi
 printf 'Installed npm command %s analyzed the fixture successfully.\n' "$actual"
 
