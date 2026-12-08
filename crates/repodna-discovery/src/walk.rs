@@ -16,6 +16,9 @@ use crate::classify::{Classification, ClassificationOverrides, classify};
 /// Version-control metadata directories that are never walked.
 const VCS_DIRECTORIES: &[&str] = &[".git", ".hg", ".svn", ".jj", ".bzr", "_darcs", ".fossil"];
 
+/// Maximum pending files in each walk worker before acquiring the shared lock.
+const FILE_BATCH: usize = 128;
+
 /// Options for [`discover`].
 #[derive(Debug, Clone)]
 pub struct DiscoveryOptions {
@@ -123,16 +126,58 @@ struct Collector<'a> {
     truncated: AtomicBool,
 }
 
-impl Collector<'_> {
+impl<'a> Collector<'a> {
+    fn new(
+        root: &Path,
+        options: &'a DiscoveryOptions,
+        registry: &'a LanguageRegistry,
+        cancel: &'a CancellationToken,
+    ) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            options,
+            registry,
+            cancel,
+            files: Mutex::new(Vec::new()),
+            errors: Mutex::new(Vec::new()),
+            symlinks: AtomicU64::new(0),
+            count: AtomicUsize::new(0),
+            truncated: AtomicBool::new(false),
+        }
+    }
+}
+
+struct Visitor<'a, 'b> {
+    collector: &'a Collector<'b>,
+    files: Vec<DiscoveredFile>,
+}
+
+impl<'a, 'b> Visitor<'a, 'b> {
+    fn new(collector: &'a Collector<'b>) -> Self {
+        Self {
+            collector,
+            files: Vec::new(),
+        }
+    }
+
+    fn flush(&mut self) {
+        if !self.files.is_empty()
+            && let Ok(mut files) = self.collector.files.lock()
+        {
+            files.append(&mut self.files);
+        }
+    }
+
     /// Records one entry of the walk and says whether the walk goes on.
-    fn visit(&self, result: Result<DirEntry, ignore::Error>) -> WalkState {
-        if self.cancel.is_cancelled() {
+    fn visit(&mut self, result: Result<DirEntry, ignore::Error>) -> WalkState {
+        let collector = self.collector;
+        if collector.cancel.is_cancelled() {
             return WalkState::Quit;
         }
         let entry = match result {
             Ok(entry) => entry,
             Err(error) => {
-                if let Ok(mut errors) = self.errors.lock() {
+                if let Ok(mut errors) = collector.errors.lock() {
                     errors.push(error.to_string());
                 }
                 return WalkState::Continue;
@@ -142,23 +187,23 @@ impl Collector<'_> {
             return WalkState::Continue;
         };
         if file_type.is_symlink() {
-            self.symlinks.fetch_add(1, Ordering::Relaxed);
+            collector.symlinks.fetch_add(1, Ordering::Relaxed);
             return WalkState::Continue;
         }
         if !file_type.is_file() {
             return WalkState::Continue;
         }
-        if self.count.fetch_add(1, Ordering::Relaxed) >= self.options.max_files {
-            self.truncated.store(true, Ordering::Relaxed);
-            return WalkState::Quit;
-        }
-        let Some(path) = paths::relative_to(&self.root, entry.path()) else {
+        let Some(path) = paths::relative_to(&collector.root, entry.path()) else {
             return WalkState::Continue;
         };
+        if collector.count.fetch_add(1, Ordering::Relaxed) >= collector.options.max_files {
+            collector.truncated.store(true, Ordering::Relaxed);
+            return WalkState::Quit;
+        }
         let metadata = entry.metadata().ok();
-        let language = self.registry.detect_path(&path);
+        let language = collector.registry.detect_path(&path);
         let language_kind = language.map(|spec| spec.kind);
-        let classification = classify(&path, language_kind, &self.options.overrides);
+        let classification = classify(&path, language_kind, &collector.options.overrides);
         let file = DiscoveredFile {
             absolute: entry.path().to_path_buf(),
             bytes: metadata.as_ref().map_or(0, std::fs::Metadata::len),
@@ -168,18 +213,25 @@ impl Collector<'_> {
             mode: metadata.as_ref().and_then(permission_mode),
             path,
         };
-        if let Ok(mut files) = self.files.lock() {
-            files.push(file);
+        self.files.push(file);
+        if self.files.len() == FILE_BATCH {
+            self.flush();
         }
         WalkState::Continue
+    }
+}
+
+impl Drop for Visitor<'_, '_> {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
 /// Walks `root` and classifies every file.
 ///
 /// Symbolic links are counted but never followed, version-control directories are
-/// skipped, and results are sorted by path so output is deterministic regardless of
-/// thread scheduling.
+/// skipped, and results are sorted by path. When a stable tree exceeds the file
+/// cap, selection follows a sorted per-directory walk rather than worker scheduling.
 pub fn discover(
     root: &Path,
     options: &DiscoveryOptions,
@@ -227,29 +279,27 @@ pub fn discover(
                 && VCS_DIRECTORIES.contains(&name.as_ref()))
         });
 
-    let collector = Collector {
-        root: root.to_path_buf(),
-        options,
-        registry,
-        cancel,
-        files: Mutex::new(Vec::new()),
-        errors: Mutex::new(Vec::new()),
-        symlinks: AtomicU64::new(0),
-        count: AtomicUsize::new(0),
-        truncated: AtomicBool::new(false),
-    };
-    if options.threads <= 1 {
-        // The sequential walker needs no threads, and unlike the parallel one it also runs
-        // where the platform is neither Unix nor Windows, such as WebAssembly (WASI).
+    let mut collector = Collector::new(root, options, registry, cancel);
+    if options.threads > 1 {
+        builder.build_parallel().run(|| {
+            let mut visitor = Visitor::new(&collector);
+            Box::new(move |result| visitor.visit(result))
+        });
+        if cancel.is_cancelled() {
+            return Err(DiscoveryError::Cancelled);
+        }
+    }
+    if options.threads <= 1 || collector.truncated.load(Ordering::Relaxed) {
+        // A capped parallel walk's subset depends on scheduling. Drop that
+        // pass before the ordered rewalk, so only one result is kept at a time.
+        collector = Collector::new(root, options, registry, cancel);
+        builder.sort_by_file_path(|a, b| a.cmp(b));
+        let mut visitor = Visitor::new(&collector);
         for result in builder.build() {
-            if matches!(collector.visit(result), WalkState::Quit) {
+            if matches!(visitor.visit(result), WalkState::Quit) {
                 break;
             }
         }
-    } else {
-        builder
-            .build_parallel()
-            .run(|| Box::new(|result| collector.visit(result)));
     }
     let Collector {
         files,
@@ -398,6 +448,58 @@ mod tests {
         let discovery = walk(dir.path(), &options);
         assert!(discovery.truncated);
         assert_eq!(discovery.files.len(), 5);
+    }
+
+    #[test]
+    fn capped_selection_and_metadata_match_across_thread_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for folder in (0..12).rev() {
+            for file in (0..30).rev() {
+                write(root, &format!("d{folder:02}/f{file:02}.rs"), "fn f() {}");
+            }
+            write(root, &format!("d{folder:02}/ignored.txt"), "not counted");
+        }
+        let options = |threads| DiscoveryOptions {
+            max_files: 147,
+            threads,
+            ignore_patterns: vec!["*.txt".into()],
+            ..DiscoveryOptions::default()
+        };
+        let one = walk(root, &options(1));
+        assert!(one.truncated);
+        assert_eq!(one.files.len(), 147);
+        assert_eq!(one.files[0].path, "d00/f00.rs");
+        assert_eq!(one.files[146].path, "d04/f26.rs");
+        for threads in [2, 4, 8] {
+            for _ in 0..3 {
+                let many = walk(root, &options(threads));
+                assert!(many.truncated);
+                assert_eq!(many.files, one.files);
+                assert_eq!(many.errors, one.errors);
+                assert_eq!(many.symlinks, one.symlinks);
+            }
+        }
+    }
+
+    #[test]
+    fn retains_partial_worker_batches_without_truncating_at_exact_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for file in 0..333 {
+            write(root, &format!("d{}/f{file:03}.rs", file % 13), "fn f() {}");
+        }
+        let options = |threads| DiscoveryOptions {
+            max_files: 333,
+            threads,
+            ..DiscoveryOptions::default()
+        };
+        let one = walk(root, &options(1));
+        let many = walk(root, &options(8));
+        assert_eq!(many.files.len(), 333);
+        assert_eq!(one.files, many.files);
+        assert!(!many.truncated);
+        assert!(!one.truncated);
     }
 
     #[cfg(unix)]
