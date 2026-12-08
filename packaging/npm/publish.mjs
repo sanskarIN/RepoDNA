@@ -81,6 +81,22 @@ export function npmrc(registry, withToken) {
   return `${lines.join("\n")}\n`;
 }
 
+const SEMVER =
+  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?![\s\S])/;
+const NUMERIC = /^[0-9]+$/;
+
+// Keep internal hyphens in identifiers and strip build metadata from precedence.
+// Use exact integers rather than floating point for all numeric components.
+function parseVersion(version) {
+  const match = typeof version === "string" ? SEMVER.exec(version) : null;
+  if (!match) return null;
+  const prerelease = match[4]?.split(".") ?? [];
+  if (prerelease.some((id) => id.length > 1 && id[0] === "0" && NUMERIC.test(id))) {
+    return null;
+  }
+  return { core: match.slice(1, 4).map(BigInt), prerelease };
+}
+
 /** The staged packages in `dir` as `{ dir, name, version }`, in publishing order: the
  *  platform packages, the launcher, then the others. */
 export function publishOrder(dir) {
@@ -102,10 +118,7 @@ export function publishOrder(dir) {
     ) {
       throw new Error(`Invalid or duplicate staged npm package identity: ${String(pkg.name)}`);
     }
-    if (
-      typeof pkg.version !== "string" ||
-      !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(pkg.version)
-    ) {
+    if (!parseVersion(pkg.version)) {
       throw new Error(`Invalid staged npm version for ${pkg.name}`);
     }
     names.add(pkg.name);
@@ -120,23 +133,25 @@ export function publishOrder(dir) {
 
 /** Whether release version `a`, such as 1.2.0, comes before release version `b`. */
 export function isOlder(a, b) {
-  const parse = (version) => version.split("-")[0].split(".").map(Number);
-  const [x, y] = [parse(a), parse(b)];
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (!left || !right) {
+    throw new Error("Cannot compare invalid npm release versions.");
+  }
   for (let index = 0; index < 3; index += 1) {
-    if (x[index] !== y[index]) {
-      return x[index] < y[index];
+    if (left.core[index] !== right.core[index]) {
+      return left.core[index] < right.core[index];
     }
   }
-  const prerelease = (value) => value.split("-", 2)[1]?.split("+", 1)[0]?.split(".") ?? [];
-  const aPre = prerelease(a);
-  const bPre = prerelease(b);
+  const aPre = left.prerelease;
+  const bPre = right.prerelease;
   if (!aPre.length) return false;
   if (!bPre.length) return true;
   for (let i = 0; i < Math.max(aPre.length, bPre.length); i += 1) {
     if (aPre[i] === undefined) return true;
     if (bPre[i] === undefined) return false;
-    const aNumeric = /^\d+$/.test(aPre[i]);
-    const bNumeric = /^\d+$/.test(bPre[i]);
+    const aNumeric = NUMERIC.test(aPre[i]);
+    const bNumeric = NUMERIC.test(bPre[i]);
     if (aNumeric !== bNumeric) return aNumeric;
     if (aPre[i] !== bPre[i]) {
       return aNumeric ? BigInt(aPre[i]) < BigInt(bPre[i]) : aPre[i] < bPre[i];
@@ -233,7 +248,7 @@ export function publish({
       }
       let tag = [];
       if (!hasExplicitTag) {
-        if (pkg.version.includes("-")) {
+        if (parseVersion(pkg.version).prerelease.length > 0) {
           // A prerelease such as 1.3.0-rc.1 must not become what `npm install` picks,
           tag = ["--tag", "next"];
         } else {
