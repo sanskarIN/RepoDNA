@@ -279,27 +279,33 @@ pub fn discover(
                 && VCS_DIRECTORIES.contains(&name.as_ref()))
         });
 
-    let mut collector = Collector::new(root, options, registry, cancel);
-    if options.threads > 1 {
-        builder.build_parallel().run(|| {
-            let mut visitor = Visitor::new(&collector);
-            Box::new(move |result| visitor.visit(result))
-        });
-        if cancel.is_cancelled() {
-            return Err(DiscoveryError::Cancelled);
-        }
-    }
-    if options.threads <= 1 || collector.truncated.load(Ordering::Relaxed) {
-        // A capped parallel walk's subset depends on scheduling. Drop that
-        // pass before the ordered rewalk, so only one result is kept at a time.
-        collector = Collector::new(root, options, registry, cancel);
-        builder.sort_by_file_path(|a, b| a.cmp(b));
-        let mut visitor = Visitor::new(&collector);
+    let sequential = |builder: &WalkBuilder, collector: &Collector<'_>| {
+        let mut visitor = Visitor::new(collector);
         for result in builder.build() {
             if matches!(visitor.visit(result), WalkState::Quit) {
                 break;
             }
         }
+    };
+    let mut collector = Collector::new(root, options, registry, cancel);
+    if options.threads <= 1 {
+        // Preserve the no-thread path for targets like WASI.
+        sequential(&builder, &collector);
+    } else {
+        builder.build_parallel().run(|| {
+            let mut visitor = Visitor::new(&collector);
+            Box::new(move |result| visitor.visit(result))
+        });
+    }
+    if cancel.is_cancelled() {
+        return Err(DiscoveryError::Cancelled);
+    }
+    if collector.truncated.load(Ordering::Relaxed) {
+        // A capped subset depends on directory enumeration or worker scheduling.
+        // Drop that pass before the ordered rewalk, so only one result is kept.
+        collector = Collector::new(root, options, registry, cancel);
+        builder.sort_by_file_path(|a, b| a.cmp(b));
+        sequential(&builder, &collector);
     }
     let Collector {
         files,
