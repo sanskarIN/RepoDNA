@@ -6,7 +6,17 @@ All notable changes to RepoDNA are documented in this file. The format is based 
 
 ## [Unreleased]
 
-Changes after v1.6.0 will be documented here.
+Changes after v1.6.1 will be documented here.
+
+## [1.6.1] - 2026-12-10
+
+### Fixed
+
+- Make file-limited repository scans choose the same files across worker counts.
+- Verify that a staged npm install matches the native command-line tool, including
+  Unicode and space-containing paths and command error behavior.
+- Update the Rust workspace and desktop dependency locks to address advisory
+  findings and replace a yanked desktop dependency.
 
 ## [1.6.0] - 2026-12-01
 
