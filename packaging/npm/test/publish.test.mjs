@@ -255,6 +255,49 @@ test("compares stable and prerelease semver precedence correctly", () => {
   assert.equal(isOlder("1.2.0-rc.1", "1.2.0-rc.1"), false);
 });
 
+test("compares build metadata and hyphenated prerelease identifiers per SemVer", () => {
+  for (const [a, b] of [
+    ["1.2.9+build.2", "1.2.10+build.1"],
+    ["1.2.0-rc-hotfix.2", "1.2.0-rc-hotfix.10"],
+    ["1.2.0-a-b", "1.2.0-a-c"],
+    ["1.2.0-rc.9007199254740992", "1.2.0-rc.9007199254740993"],
+  ]) {
+    assert.equal(isOlder(a, b), true, `${a} precedes ${b}`);
+    assert.equal(isOlder(b, a), false, `${b} does not precede ${a}`);
+  }
+  assert.equal(isOlder("1.2.0+build-fast", "1.2.0+other"), false);
+  assert.equal(isOlder("1.2.0+other", "1.2.0+build-fast"), false);
+});
+
+test("routes stable build-metadata backfills to previous, not latest or next", () => {
+  const build = join(dir, "stable-build-metadata");
+  mkdirSync(join(build, "schema"), { recursive: true });
+  writeFileSync(
+    join(build, "schema", "package.json"),
+    JSON.stringify({ name: "@sanskarin/repodna-schema", version: "9.8.7+linux-x64" }),
+  );
+  process.env.FAKE_LATEST = JSON.stringify({ "@sanskarin/repodna-schema": "9.8.8+published" });
+  publish({ registry: "https://registry.npmjs.org", dir: build, npm, log: () => {} });
+  const args = readCalls().find((call) => call.args[0] === "publish").args;
+  assert.deepEqual(args.slice(-2), ["--tag", "previous"]);
+});
+
+test("rejects invalid SemVer in staging without invoking npm", () => {
+  const invalid = join(dir, "invalid-semver");
+  mkdirSync(join(invalid, "schema"), { recursive: true });
+  for (const version of ["09.8.7", "9.8.7-rc.01", "9.8.7-rc..1", "9.8.7+build.", "9.8.7\n"]) {
+    writeFileSync(
+      join(invalid, "schema", "package.json"),
+      JSON.stringify({ name: "@sanskarin/repodna-schema", version }),
+    );
+    assert.throws(
+      () => publish({ registry: "https://registry.npmjs.org", dir: invalid, npm }),
+      /Invalid staged npm version/,
+    );
+  }
+  assert.deepEqual(readCalls(), []);
+});
+
 test("rejects staged packages from unrelated scopes before publishing", () => {
   const unknown = join(staged, "external-package");
   mkdirSync(unknown, { recursive: true });
