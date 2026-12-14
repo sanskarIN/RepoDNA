@@ -80,7 +80,24 @@ if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
 fi
 
 case "$archive" in
-  *.zip) unzip -q "$work/$archive" -d "$work" ;;
+  *.zip)
+    if command -v unzip >/dev/null; then
+      unzip -q "$work/$archive" -d "$work"
+    elif [[ "$target" == *windows* ]] && command -v cygpath >/dev/null; then
+      # Windows runners include bsdtar, even when Git Bash has no unzip.
+      # Run in the work directory so the native process gets a relative ZIP path.
+      windows_tar="$(cygpath -W)/System32/tar.exe"
+      if [ ! -x "$windows_tar" ]; then
+        echo "::error title=RepoDNA::Neither unzip nor Windows tar.exe is available to extract $archive." >&2
+        exit 1
+      fi
+      # Do not restore archive timestamps; exFAT can reject them.
+      (cd "$work" && "$windows_tar" -xmf "$archive")
+    else
+      echo "::error title=RepoDNA::unzip is required to extract $archive." >&2
+      exit 1
+    fi
+    ;;
   *) tar -xzf "$work/$archive" -C "$work" ;;
 esac
 mkdir -p "$dir"
