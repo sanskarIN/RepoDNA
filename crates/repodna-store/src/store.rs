@@ -947,6 +947,47 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn truncated_report_does_not_affect_same_name_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StorePaths::new(dir.path())).unwrap();
+        let left = RepositoryLocation {
+            kind: InputKind::GitRepository,
+            location: "/work/left/widget".into(),
+        };
+        let right = RepositoryLocation {
+            kind: InputKind::GitRepository,
+            location: "/work/right/widget".into(),
+        };
+        let good = store.record(&artifact("left-good", 1, &[]), &left).unwrap();
+        let bad = store
+            .record(&artifact("right-bad", 2, &[]), &right)
+            .unwrap();
+        let left_repo = store.find_repository(&left.id()).unwrap().unwrap();
+        let right_repo = store.find_repository(&right.id()).unwrap().unwrap();
+        assert_eq!(left_repo.id, left.id());
+        assert_eq!(right_repo.id, right.id());
+        assert_ne!(left_repo.id, right_repo.id);
+        assert_eq!(left_repo.name, "widget");
+        assert_eq!(left_repo.name, right_repo.name);
+
+        let good_path = store.artifact_path(&good);
+        let bad_path = store.artifact_path(&bad);
+        assert_ne!(good_path, bad_path);
+        let good_bytes = fs::read(&good_path).unwrap();
+        assert_eq!(store.load(&bad).unwrap().analysis_metadata.id, "right-bad");
+
+        fs::write(&bad_path, br#"{"schemaVersion":"1.0""#).unwrap();
+
+        let bad = store.scan("right-bad").unwrap().unwrap();
+        assert!(matches!(store.load(&bad), Err(StoreError::Artifact(_))));
+        let good = store.scan("left-good").unwrap().unwrap();
+        assert_eq!(store.load(&good).unwrap().analysis_metadata.id, "left-good");
+        assert_eq!(fs::read(good_path).unwrap(), good_bytes);
+        assert_eq!(store.scans(&left_repo.id, 10).unwrap(), vec![good]);
+        assert_eq!(store.scans(&right_repo.id, 10).unwrap(), vec![bad]);
+    }
+
+    #[test]
     fn history_pages_are_stable_under_insertions_and_deleted_boundaries() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(StorePaths::new(dir.path())).unwrap();
