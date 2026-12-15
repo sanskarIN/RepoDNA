@@ -1,387 +1,59 @@
-name: CI
-
+name: Isolated RepoDNA v1.6.2 Windows benchmark
 on:
-  # Feature branches are tested via pull requests. Avoid running the complete CI
-  # matrix twice for the same change (branch push + pull_request synchronize).
-  push:
-    branches: ["main"]
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: 1
-
+  actions: read
 jobs:
-  rust:
-    name: Rust (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+  benchmark:
+    runs-on: windows-2025
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Check formatting
-        if: runner.os == 'Linux'
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test
-        run: cargo test --workspace --locked
-      - name: Smoke-check a packaged Windows CLI in a clean temporary folder
-        if: runner.os == 'Windows'
+          fetch-depth: 2
+      - name: Verify exact source binding and download verified trial builds
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF_NAME -ne 'qualification/v1.6.2-perf-evidence' -or (git show -s --format=%P HEAD).Trim() -ne 'de1472b7a963919dce4b79a5156f03fef46e82bf') { throw 'Unexpected source parent' }
+          Set-Location qualification-perf
+          gh release download v1.6.1 --repo sanskarIN/RepoDNA --pattern 'repodna-1.6.1-x86_64-pc-windows-msvc.zip' --pattern 'SHA256SUMS.txt' --dir .
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline download failed' }
+          if ((Get-FileHash repodna-1.6.1-x86_64-pc-windows-msvc.zip).Hash -ne '1d8eb74d8d37cfa305961b41c23cd0a1307773ff68e8ce503a4138041ec92e66') { throw 'Baseline digest mismatch' }
+          if (!(Select-String -LiteralPath SHA256SUMS.txt -Pattern '1d8eb74d8d37cfa305961b41c23cd0a1307773ff68e8ce503a4138041ec92e66\s+\*?repodna-1.6.1-x86_64-pc-windows-msvc.zip' -Quiet)) { throw 'Baseline manifest mismatch' }
+          $run = (gh run view 49541425358 --repo sanskarIN/RepoDNA --json headSha --jq .headSha)
+          if ($LASTEXITCODE -ne 0 -or $run -ne 'de1472b7a963919dce4b79a5156f03fef46e82bf') { throw 'Exact trial run provenance mismatch' }
+          gh run download 49541425358 --repo sanskarIN/RepoDNA --name 'cli-x86_64-pc-windows-msvc' --dir artifact
+          if ($LASTEXITCODE -ne 0) { throw 'Exact trial artifact download failed' }
+          $z = @(Get-ChildItem -LiteralPath artifact -Filter '*.zip' -Recurse -File)
+          if ($z.Count -ne 1 -or (Get-FileHash $z[0].FullName).Hash -ne 'CA3C45ED6635CA82999ACD2E49FEAE563A568731F90B9E440344296A86FE6089') { throw 'Exact candidate ZIP mismatch' }
+          Expand-Archive -LiteralPath $z[0].FullName -DestinationPath candidate
+          Expand-Archive -LiteralPath repodna-1.6.1-x86_64-pc-windows-msvc.zip -DestinationPath baseline
+          $candidate = @(Get-ChildItem -LiteralPath candidate -Filter repodna.exe -File -Recurse)
+          if ($candidate.Count -ne 1 -or (Get-FileHash $candidate[0].FullName).Hash -ne '25AEF34F4792EFCD40C70240A813E281C1B5A80B942B1739175C52B176391E6D') { throw 'Exact candidate EXE digest mismatch' }
+      - name: Run repeated identical 10k and 100k mixed fixtures
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo build --locked -p repodna-cli
-          if ($LASTEXITCODE -ne 0) { throw 'Could not build the Windows CLI' }
-          $versionLine = & ./target/debug/repodna.exe --version
-          if ($LASTEXITCODE -ne 0) { throw 'Could not identify the CLI version' }
-          $version = [regex]::Match($versionLine, '\b\d+\.\d+\.\d+\b').Value
-          if (-not $version) { throw 'Invalid CLI version' }
-          $target = 'x86_64-pc-windows-msvc'
-          $name = "repodna-$version-$target"
-          $folder = Join-Path $env:RUNNER_TEMP $name
-          New-Item -ItemType Directory -Path $folder -Force | Out-Null
-          Copy-Item target/debug/repodna.exe (Join-Path $folder 'repodna.exe')
-          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
-          Compress-Archive -Path $folder -DestinationPath $zip -CompressionLevel Optimal
-          & ./packaging/winget/check-windows-cli.ps1 -Archive $zip -Version $version -Target $target
-          & ./packaging/winget/test/check-windows-cli.test.ps1
-
-  docs:
-    name: API documentation
-    runs-on: ubuntu-latest
-    env:
-      RUSTDOCFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build the documentation
-        run: cargo doc --workspace --no-deps --locked
-
-  web:
-    name: Web interface
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+          Set-Location qualification-perf
+          python benchmark.py fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture generation failed' }
+          $base = @(Get-ChildItem -LiteralPath baseline -Filter repodna.exe -File -Recurse)
+          $candidate = @(Get-ChildItem -LiteralPath candidate -Filter repodna.exe -File -Recurse)
+          if ($base.Count -ne 1 -or $candidate.Count -ne 1) { throw 'Unexpected executable inventory' }
+          python benchmark.py $base[0].FullName $candidate[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Benchmark failed' }
+      - name: Record synthetic benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v6
         with:
-          node-version: 22
-          cache: npm
-      - name: Install
-        run: npm ci
-      - name: Check release metadata consistency
-        run: node packaging/release/check-version.mjs
-      - name: Verify official support links
-        run: npm run links:check && npm run links:test
-      - name: Check formatting
-        run: |
-          if ! npm run format:check; then
-            npm run format
-            git diff -- apps/web/src packages
-            exit 1
-          fi
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Verify both Rust lockfiles before checking notices
-        # Detect stale desktop Cargo.lock on Dependabot updates explicitly,
-        # rather than reporting a misleading third-party-notices failure.
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo metadata --locked --format-version 1 > /dev/null
-          cargo metadata --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --format-version 1 > /dev/null
-      - name: Check the third-party notices
-        # The licenses of the crates and npm packages that downloads include.
-        run: cargo xtask notices --check
-      - name: Check the generated schema types
-        run: npm run check-generated -w @repodna/schema
-      - name: Type-check
-        run: npm run typecheck
-      - name: Test
-        run: npm test
-      - name: Test the npm packaging, the Action's installer, and the documentation site
-        # The documentation site's tests also build it and fail on a broken link.
-        run: node --test "packaging/npm/test/*.test.mjs" "packaging/action/test/*.test.mjs" "packaging/docs/test/*.test.mjs" "packaging/winget/test/*.test.mjs"
-      - name: Build
-        run: npm run build -w @repodna/web
-      - uses: actions/upload-artifact@v7
-        with:
-          name: web-dist
-          path: apps/web/dist
-          if-no-files-found: error
-          retention-days: 7
-
-  wasm:
-    name: WebAssembly analysis
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install
-        run: npm ci
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Clippy for WebAssembly
-        run: cargo clippy --locked -p repodna-wasm --target wasm32-wasip1 -- -D warnings
-      - name: Build
-        run: cargo build --locked -p repodna-wasm --target wasm32-wasip1 --profile web-engine
-      - name: Test it with the package that runs it
-        env:
-          REPODNA_WASM: ${{ github.workspace }}/target/wasm32-wasip1/web-engine/repodna-wasm.wasm
-        run: npm test -w @repodna/wasm
-      - name: Build the web version with it
-        env:
-          REPODNA_ENGINE: target/wasm32-wasip1/web-engine/repodna-wasm.wasm
-        run: |
-          npm run build -w @repodna/web
-          test -s apps/web/dist/engine/repodna.wasm
-          grep -q '"version"' apps/web/dist/engine/engine.json
-
-  action:
-    name: GitHub Action (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      # This repository's action.yml, with the latest published release.
-      - id: repodna
-        uses: ./
-        with:
-          version: latest
-          profile: quick
-          report: ${{ runner.temp }}/repodna-report
-      - name: Check its outputs
-        shell: bash
-        env:
-          ANALYSIS: ${{ steps.repodna.outputs.analysis }}
-          REPORT: ${{ steps.repodna.outputs.report }}
-        run: |
-          set -euo pipefail
-          test -s "$ANALYSIS"
-          test -s "$REPORT/index.html"
-          grep -q '"schemaVersion"' "$ANALYSIS"
-
-  desktop:
-    name: Desktop (${{ matrix.os }})
-    needs: web
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install WebKitGTK
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev
-      # The app embeds the built web interface. Windows and macOS build it themselves, as
-      # release builds do, so that its build is tested there too.
-      - uses: actions/download-artifact@v8
-        if: runner.os == 'Linux'
-        with:
-          name: web-dist
-          path: apps/web/dist
-      - uses: actions/setup-node@v7
-        if: runner.os != 'Linux'
-        with:
-          node-version: 22
-          cache: npm
-      - name: Build the web interface
-        if: runner.os != 'Linux'
-        run: |
-          npm ci
-          npm run build -w @repodna/web
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri
-      - name: Check formatting
-        if: runner.os == 'Linux'
-        run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
-      - name: Clippy
-        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets --features custom-protocol --locked -- -D warnings
-      - name: Test
-        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features custom-protocol --locked
-
-  windows-nsis:
-    name: NSIS installer metadata (${{ matrix.architecture }})
-    needs: web
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - architecture: x64
-            rust-target: x86_64-pc-windows-msvc
-            bundle-args: ""
-            bundle-dir: target/release/bundle/nsis
-          - architecture: arm64
-            rust-target: aarch64-pc-windows-msvc
-            bundle-args: --target aarch64-pc-windows-msvc
-            bundle-dir: target/aarch64-pc-windows-msvc/release/bundle/nsis
-    steps:
-      - uses: actions/checkout@v7
-      - name: Parse the unpublished Windows installer trial preflight
-        shell: pwsh
-        run: |
-          $tokens = $null
-          $errors = $null
-          $path = (Resolve-Path 'packaging/release/check-windows-trial.ps1').Path
-          $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
-          if ($errors.Count -gt 0) {
-            throw "Invalid Windows trial script: $($errors[0].Message)"
-          }
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust-target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri
-      - name: Build the NSIS installer from the current source
-        run: npm run bundle -w @repodna/desktop -- --bundles nsis ${{ matrix.bundle-args }}
-      - name: Verify the generated setup EXE version resource
-        shell: pwsh
-        run: |
-          $version = (Get-Content -LiteralPath apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          $directory = Join-Path 'apps/desktop/src-tauri' '${{ matrix.bundle-dir }}'
-          & ./packaging/desktop/check-installer-metadata.ps1 -Directory $directory -Version $version -Architecture '${{ matrix.architecture }}'
-      # Preserve only verified setup EXEs as short-lived, unsigned CI trial builds.
-      # These artifacts are not published release assets and must be tested on Windows.
-      - name: Upload verified NSIS trial installer
-        # Do not distribute executables built from untrusted fork contributions.
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/upload-artifact@v7
-        with:
-          name: repodna-nsis-trial-${{ matrix.architecture }}
-          path: apps/desktop/src-tauri/${{ matrix.bundle-dir }}/RepoDNA_*_${{ matrix.architecture }}-setup.exe
+          name: exact-windows-10k-100k-baseline-candidate-evidence
+          path: |
+            qualification-perf/benchmark.py
+            qualification-perf/benchmark-*.json
+            qualification-perf/fixture-*.json
           if-no-files-found: error
           retention-days: 14
-
-  dependencies:
-    name: Dependencies (${{ matrix.tree }}, ${{ matrix.checks }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        tree: [workspace, desktop]
-        checks: [advisories, bans licenses sources]
-    # Security advisories are blocking checks, consistent with release.yml.
-    # Report new vulnerabilities as failures instead of silently passing CI.
-    steps:
-      - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          manifest-path: ${{ matrix.tree == 'desktop' && 'apps/desktop/src-tauri/Cargo.toml' || 'Cargo.toml' }}
-          command: check ${{ matrix.checks }}
-
-  smoke:
-    name: Release build smoke test
-    needs: web
-    runs-on: ubuntu-latest
-    env:
-      REPODNA_HOME: ${{ github.workspace }}/../repodna-home
-      NO_COLOR: "1"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: web-dist
-          path: apps/web/dist
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build
-        run: cargo build --release --locked -p repodna-cli
-      - name: Generate the fixture repositories
-        run: cargo xtask fixtures --large-files 500 --large-commits 10
-      - name: Analyze, report, export, and import
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/out"
-          repodna() { ./target/release/repodna "$@"; }
-          repodna --version
-          # Match Windows package-manager executable probes: a plain launch
-          # must succeed and print help, without touching user data.
-          repodna > "$RUNNER_TEMP/repodna-launch-help.txt"
-          grep -q 'Usage:' "$RUNNER_TEMP/repodna-launch-help.txt"
-          repodna doctor --export "$out/diagnostics.zip"
-          test -s "$out/diagnostics.zip"
-          for fixture in fixtures/generated/*/; do
-            repodna analyze "$fixture" --quiet > /dev/null
-          done
-          repodna analyze . --profile deep > /dev/null
-          repodna list
-          repodna report polyglot --output "$out/report"
-          for file in index.html report.md repodna.json dna-card.svg dna-card.png; do
-            test -s "$out/report/$file"
-          done
-          repodna card polyglot --format png --output "$out/card.png"
-          test -s "$out/card.png"
-          repodna export polyglot --output "$out/polyglot.repodna"
-          REPODNA_HOME="$RUNNER_TEMP/other-home" ./target/release/repodna import "$out/polyglot.repodna"
-      - name: Fail CI on findings
-        run: |
-          set -euo pipefail
-          ./target/release/repodna ci fixtures/generated/tiny --fail-on critical
-          # Written to a file so that the fixture's fake secrets do not become annotations here.
-          annotations="$RUNNER_TEMP/annotations.txt"
-          status=0
-          ./target/release/repodna ci fixtures/generated/secrets --fail-on warning --format github > "$annotations" || status=$?
-          if [ "$status" -ne 5 ]; then
-            echo "expected exit code 5 for a policy failure, got $status"
-            exit 1
-          fi
-          grep -q '^::warning ' "$annotations"
-      - name: Serve the web interface
-        run: |
-          set -euo pipefail
-          log="$RUNNER_TEMP/serve.log"
-          ./target/release/repodna serve --port 7788 > "$log" 2>&1 &
-          server=$!
-          trap 'kill "$server"' EXIT
-          for attempt in $(seq 1 50); do
-            curl -fsS http://127.0.0.1:7788/api/health && break
-            sleep 0.2
-          done
-          page=$(curl -fsS http://127.0.0.1:7788/)
-          grep -q '<div id="root">' <<< "$page"
-          notices=$(curl -fsS http://127.0.0.1:7788/THIRD-PARTY-NOTICES.txt)
-          grep -q 'Third-party software in RepoDNA' <<< "$notices"
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7788/api/repositories)" = 401
-          token=$(grep -o 'token=[0-9a-f]*' "$log" | head -n 1 | cut -d= -f2)
-          repositories=$(curl -fsS -H "X-RepoDNA-Token: $token" http://127.0.0.1:7788/api/repositories)
-          grep -q polyglot <<< "$repositories"
