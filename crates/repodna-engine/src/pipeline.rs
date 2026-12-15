@@ -1118,12 +1118,19 @@ mod tests {
             assert_eq!(status(&dna, Stage::Parsing), AnalyzerStatus::Partial);
             assert_eq!(dna.structure.status, SectionStatus::Partial);
             assert!(!dna.analysis_metadata.partial);
-            assert!(dna.analysis_metadata.warnings.iter().any(|warning| {
-                warning.contains("2 discovered files changed or unreadable")
-            }));
+            assert!(
+                dna.analysis_metadata.warnings.iter().any(|warning| {
+                    warning.contains("2 discovered files changed or unreadable")
+                })
+            );
 
             for name in ["z-changed.rs", "z-removed.rs", "z-stable.rs"] {
-                let file = dna.structure.files.iter().find(|file| file.path == name).unwrap();
+                let file = dna
+                    .structure
+                    .files
+                    .iter()
+                    .find(|file| file.path == name)
+                    .unwrap();
                 assert_eq!(file.bytes, original.len() as u64);
                 if name == "z-stable.rs" {
                     assert!(file.hash.is_some());
