@@ -158,6 +158,7 @@ struct PassContext<'a> {
     overrides: &'a ClassificationOverrides,
     /// Language fingerprints by identifier, computed once per pass when caching.
     fingerprints: HashMap<&'a str, String>,
+    attribute_hashes: &'a BTreeMap<String, [u8; 32]>,
 }
 
 /// Builds classification overrides from configuration patterns.
@@ -189,10 +190,12 @@ pub fn classification_overrides_with(
 /// Largest `.gitattributes` file read; real ones are a few kilobytes.
 const MAX_ATTRIBUTES_BYTES: u64 = 256 * 1024;
 
-/// Reads the linguist attributes of every discovered `.gitattributes` file.
-fn linguist_attributes(files: &[DiscoveredFile]) -> (LinguistAttributes, Vec<String>) {
+/// Reads the Linguist attributes and remembers the hashes of contributing files.
+fn linguist_attributes(
+    files: &[DiscoveredFile],
+) -> (LinguistAttributes, BTreeMap<String, [u8; 32]>) {
     let mut attributes = LinguistAttributes::default();
-    let mut used = Vec::new();
+    let mut used = BTreeMap::new();
     for file in files {
         if paths::file_name(&file.path) != ".gitattributes" {
             continue;
@@ -217,7 +220,7 @@ fn linguist_attributes(files: &[DiscoveredFile]) -> (LinguistAttributes, Vec<Str
         let before = count_rules(&attributes);
         attributes.add_file(paths::parent(&file.path), text);
         if count_rules(&attributes) != before {
-            used.push(file.path.clone());
+            used.insert(file.path.clone(), content.sha256);
         }
     }
     (attributes, used)
@@ -289,6 +292,10 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
         cache_hit: false,
     };
 
+    // Rules were applied before the chunked pass. Never report a newer rule-file
+    // hash as if it were the content that produced those classifications.
+    let attribute_hash = context.attribute_hashes.get(&discovered.path);
+
     // Images, fonts, and other binary formats are recognized by extension and not read.
     if matches!(
         classification.category,
@@ -300,7 +307,10 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
             ReadOutcome::TooLarge { bytes } if bytes == discovered.bytes => {
                 record.skipped = Some(SkipReason::TooLarge);
             }
-            ReadOutcome::Content(content) if content.bytes == discovered.bytes => {
+            ReadOutcome::Content(content)
+                if content.bytes == discovered.bytes
+                    && attribute_hash.is_none_or(|hash| *hash == content.sha256) =>
+            {
                 record.hash = Some(content.short_hash());
                 record.binary = content.binary;
                 processed.file.sha256 = Some(content.sha256);
@@ -446,7 +456,7 @@ pub fn scan_files(
     })?;
 
     // Linguist attributes can only be read once the `.gitattributes` files are found.
-    let (attributes, attribute_files) = linguist_attributes(&discovery.files);
+    let (attributes, attribute_hashes) = linguist_attributes(&discovery.files);
     if !attributes.is_empty() {
         overrides = classification_overrides_with(config, &attributes)?;
         for file in &mut discovery.files {
@@ -463,7 +473,7 @@ pub fn scan_files(
         truncated: discovery.truncated,
         errors: discovery.errors,
         ignore_patterns: discovery.ignore_patterns,
-        attribute_files,
+        attribute_files: attribute_hashes.keys().cloned().collect(),
         ..ScanResult::default()
     };
     let total = discovery.files.len();
@@ -481,6 +491,7 @@ pub fn scan_files(
         options,
         overrides: &overrides,
         fingerprints,
+        attribute_hashes: &attribute_hashes,
     };
     let mut tokens_used = 0usize;
     for chunk in discovery.files.chunks(CHUNK) {
@@ -604,6 +615,67 @@ mod tests {
                 .any(|file| file.record.path == "src/gen.rs"
                     && file.record.category == FileCategory::Generated)
         );
+    }
+
+    #[test]
+    fn same_length_linguist_rule_edit_is_not_reported_as_a_complete_scan() {
+        use repodna_core::config::Parallelism;
+
+        const BEFORE: &str = "input.rs linguist-generated    \n";
+        const AFTER: &str = "input.rs linguist-documentation\n";
+        assert_eq!(BEFORE.len(), AFTER.len());
+
+        for workers in [1, 4] {
+            let root = tempfile::tempdir().unwrap();
+            for index in 0..CHUNK {
+                std::fs::write(
+                    root.path().join(format!("a{index:04}.rs")),
+                    "fn stable() {}\n",
+                )
+                .unwrap();
+            }
+            write_tree(
+                root.path(),
+                &[
+                    ("z/.gitattributes", BEFORE),
+                    ("z/input.rs", "fn analyzed() {}\n"),
+                ],
+            );
+            let rule_file = root.path().join("z/.gitattributes");
+            let mut config = Config::default();
+            config.performance.parallelism = Parallelism::Threads(workers);
+            let progress = Progress::new(move |event| {
+                if let ProgressEvent::Files { done, .. } = event
+                    && *done == CHUNK
+                {
+                    std::fs::write(&rule_file, AFTER).unwrap();
+                }
+            });
+            let opts = ScanOptions {
+                config: &config,
+                stages: all_stages(),
+                registry: LanguageRegistry::builtin(),
+                progress: &progress,
+                cache: None,
+            };
+            let result = scan_files(root.path(), &opts, &CancellationToken::new()).unwrap();
+            let read_rule = result
+                .files
+                .iter()
+                .find(|f| f.record.path == "z/.gitattributes")
+                .unwrap();
+            let governed = result
+                .files
+                .iter()
+                .find(|f| f.record.path == "z/input.rs")
+                .unwrap();
+            // This confirms that it was the old rule that actually governed
+            // the scan before asking for the new consistency guarantee.
+            assert_eq!(governed.record.category, FileCategory::Generated);
+            assert_eq!(result.read_failures, 1);
+            assert_eq!(read_rule.record.skipped, Some(SkipReason::Unreadable));
+            assert!(read_rule.sha256.is_none());
+        }
     }
 
     #[test]
