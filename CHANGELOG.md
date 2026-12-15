@@ -6,7 +6,24 @@ All notable changes to RepoDNA are documented in this file. The format is based 
 
 ## [Unreleased]
 
-Changes after v1.6.1 will be documented here.
+Changes after v1.6.2 will be documented here.
+
+## [1.6.2] - 2026-12-15
+
+### Changed
+
+- Stream JSON reports, exports, and saved artifacts without buffering a second
+  complete JSON document. File outputs are staged before replacement so an
+  interrupted or failed write leaves the previous complete file in place.
+
+### Fixed
+
+- Preserve distinct repository paths by reporting names that cannot be
+  represented as UTF-8 instead of collapsing them into identical report entries.
+  Report incomplete discovery when ignore rules fail to apply or file metadata
+  cannot be read.
+- Fall back to the built-in Windows ZIP extractor when Git Bash lacks
+  `unzip`, while retaining release archive checksum verification.
 
 ## [1.6.1] - 2026-12-10
 
