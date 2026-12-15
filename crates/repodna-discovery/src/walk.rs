@@ -168,6 +168,12 @@ impl<'a, 'b> Visitor<'a, 'b> {
         }
     }
 
+    fn report_error(&self, message: String) {
+        if let Ok(mut errors) = self.collector.errors.lock() {
+            errors.push(message);
+        }
+    }
+
     /// Records one entry of the walk and says whether the walk goes on.
     fn visit(&mut self, result: Result<DirEntry, ignore::Error>) -> WalkState {
         let collector = self.collector;
@@ -177,12 +183,18 @@ impl<'a, 'b> Visitor<'a, 'b> {
         let entry = match result {
             Ok(entry) => entry,
             Err(error) => {
-                if let Ok(mut errors) = collector.errors.lock() {
-                    errors.push(error.to_string());
-                }
+                self.report_error(error.to_string());
                 return WalkState::Continue;
             }
         };
+        if entry.error().is_some() {
+            // Dependency errors may include absolute paths. Report the location
+            // the walker supplied, without embedding a local directory layout.
+            let location = paths::relative_to(&collector.root, entry.path())
+                .filter(|path| !path.is_empty())
+                .unwrap_or_else(|| ".".to_owned());
+            self.report_error(format!("{location}: could not apply all ignore rules"));
+        }
         let Some(file_type) = entry.file_type() else {
             return WalkState::Continue;
         };
@@ -194,23 +206,33 @@ impl<'a, 'b> Visitor<'a, 'b> {
             return WalkState::Continue;
         }
         let Some(path) = paths::relative_to(&collector.root, entry.path()) else {
+            let relative = entry.path().strip_prefix(&collector.root).ok();
+            self.report_error(format!(
+                "skipped file with an unrepresentable repository-relative path: {relative:?}"
+            ));
             return WalkState::Continue;
+        };
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                self.report_error(format!("{path}: could not read metadata: {error}"));
+                return WalkState::Continue;
+            }
         };
         if collector.count.fetch_add(1, Ordering::Relaxed) >= collector.options.max_files {
             collector.truncated.store(true, Ordering::Relaxed);
             return WalkState::Quit;
         }
-        let metadata = entry.metadata().ok();
         let language = collector.registry.detect_path(&path);
         let language_kind = language.map(|spec| spec.kind);
         let classification = classify(&path, language_kind, &collector.options.overrides);
         let file = DiscoveredFile {
             absolute: entry.path().to_path_buf(),
-            bytes: metadata.as_ref().map_or(0, std::fs::Metadata::len),
+            bytes: metadata.len(),
             classification,
             language: language.map(|spec| spec.id.clone()),
             language_kind,
-            mode: metadata.as_ref().and_then(permission_mode),
+            mode: permission_mode(&metadata),
             path,
         };
         self.files.push(file);
@@ -429,6 +451,27 @@ mod tests {
     }
 
     #[test]
+    fn reports_incomplete_ignore_file_but_keeps_valid_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join(".gitignore"), b"*.log\ndangling\\\n").unwrap();
+        write(root, "debug.log", "excluded by valid prefix");
+        write(root, "kept.txt", "included");
+        for threads in [1, 4] {
+            let discovery = walk(
+                root,
+                &DiscoveryOptions {
+                    threads,
+                    ..DiscoveryOptions::default()
+                },
+            );
+            assert!(discovery.files.iter().any(|f| f.path == "kept.txt"));
+            assert!(!discovery.files.iter().any(|f| f.path == "debug.log"));
+            assert_eq!(discovery.errors, [".: could not apply all ignore rules"]);
+        }
+    }
+
+    #[test]
     fn gitignore_can_be_disabled() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), ".gitignore", "*.log\n");
@@ -506,6 +549,35 @@ mod tests {
         assert_eq!(one.files, many.files);
         assert!(!many.truncated);
         assert!(!one.truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_unrepresentable_paths_without_aliasing_valid_names() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in [&b"src\xff.rs"[..], b"src\xfe.rs"] {
+            fs::write(root.join(OsStr::from_bytes(name)), "fn invalid() {}").unwrap();
+        }
+        write(root, "src�.rs", "fn valid() {}");
+        let run = |threads| {
+            walk(
+                root,
+                &DiscoveryOptions {
+                    threads,
+                    ..DiscoveryOptions::default()
+                },
+            )
+        };
+        let one = run(1);
+        let many = run(4);
+        assert_eq!(one.files, many.files);
+        assert_eq!(one.errors, many.errors);
+        assert_eq!(one.files.len(), 1);
+        assert_eq!(one.files[0].path, "src�.rs");
+        assert_eq!(one.errors.len(), 2);
     }
 
     #[cfg(unix)]
