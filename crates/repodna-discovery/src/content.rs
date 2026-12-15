@@ -68,18 +68,25 @@ pub fn read_file(path: &Path, max_bytes: u64) -> ReadOutcome {
 }
 
 fn same_file_observation(before: &Metadata, after: &Metadata) -> bool {
-    if !after.is_file() || before.len() != after.len() || before.modified().ok() != after.modified().ok() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if (before.dev(), before.ino(), before.ctime(), before.ctime_nsec())
-            != (after.dev(), after.ino(), after.ctime(), after.ctime_nsec())
-        {
-            return false;
-        }
-    }
+    after.is_file()
+        && before.len() == after.len()
+        && before.modified().ok() == after.modified().ok()
+        && same_file_identity(before, after)
+}
+
+#[cfg(unix)]
+fn same_file_identity(before: &Metadata, after: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (
+        before.dev(),
+        before.ino(),
+        before.ctime(),
+        before.ctime_nsec(),
+    ) == (after.dev(), after.ino(), after.ctime(), after.ctime_nsec())
+}
+
+#[cfg(not(unix))]
+fn same_file_identity(_: &Metadata, _: &Metadata) -> bool {
     true
 }
 
