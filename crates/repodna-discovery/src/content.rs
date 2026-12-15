@@ -78,7 +78,8 @@ pub fn read_file(path: &Path, max_bytes: u64) -> ReadOutcome {
     let mut buffer = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
     let read = File::open(path).and_then(|file| {
         // Never read beyond the limit, even if the file grew after the metadata check.
-        file.take(max_bytes + 1).read_to_end(&mut buffer)
+        file.take(max_bytes.saturating_add(1))
+            .read_to_end(&mut buffer)
     });
     if let Err(error) = read {
         return ReadOutcome::Unreadable(error.to_string());
@@ -88,7 +89,32 @@ pub fn read_file(path: &Path, max_bytes: u64) -> ReadOutcome {
             bytes: buffer.len() as u64,
         };
     }
-    ReadOutcome::Content(content_from_bytes(&buffer))
+    ReadOutcome::Content(content_from_owned_bytes(buffer))
+}
+
+// Reuse the read allocation for valid UTF-8 text. Hash before stripping the BOM
+// or replacing any invalid UTF-8, since the cache key is for the original bytes.
+fn content_from_owned_bytes(mut buffer: Vec<u8>) -> FileContent {
+    let bytes = buffer.len() as u64;
+    let binary = looks_binary(&buffer);
+    let sha256 = sha256(&buffer);
+    let text = if binary {
+        None
+    } else {
+        if buffer.starts_with(&[0xef, 0xbb, 0xbf]) {
+            buffer.drain(..3);
+        }
+        Some(match String::from_utf8(buffer) {
+            Ok(text) => text,
+            Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+        })
+    };
+    FileContent {
+        bytes,
+        binary,
+        text,
+        sha256,
+    }
 }
 
 /// Builds [`FileContent`] from raw bytes.
@@ -168,6 +194,37 @@ mod tests {
         assert_eq!(content.hash_hex().len(), 64);
         let lossy = content_from_bytes(b"caf\xe9\n");
         assert!(lossy.text.unwrap().starts_with("caf"));
+    }
+
+    #[test]
+    fn valid_text_reuses_the_owned_buffer() {
+        for input in [&b"simple text"[..], b"\xef\xbb\xbfstripped text"] {
+            let owned = input.to_vec();
+            let original_pointer = owned.as_ptr();
+            let result = content_from_owned_bytes(owned);
+            assert_eq!(result, content_from_bytes(input));
+            let text = result.text.unwrap();
+            assert_eq!(text.as_ptr(), original_pointer);
+        }
+    }
+
+    #[test]
+    fn disk_reader_matches_raw_content_and_accepts_maximum_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample");
+        for input in [
+            &b""[..],
+            b"ordinary text\n",
+            b"\xef\xbb\xbf#!/bin/sh\r\n",
+            b"caf\xe9\n",
+            b"abc\0def",
+        ] {
+            std::fs::write(&path, input).unwrap();
+            assert_eq!(
+                read_file(&path, u64::MAX),
+                ReadOutcome::Content(content_from_bytes(input)),
+            );
+        }
     }
 
     #[test]

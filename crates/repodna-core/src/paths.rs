@@ -54,13 +54,13 @@ fn has_windows_prefix(path: &str) -> bool {
 /// Converts `path` into a repository-relative string if it lies under `root`.
 ///
 /// Returns `None` when `path` is outside `root` or contains components (such as `..`)
-/// that cannot be represented safely.
+/// that cannot be represented safely, including non-UTF-8 names.
 pub fn relative_to(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
     let mut segments = Vec::new();
     for component in relative.components() {
         match component {
-            Component::Normal(part) => segments.push(part.to_string_lossy().into_owned()),
+            Component::Normal(part) => segments.push(part.to_str()?),
             Component::CurDir => {}
             _ => return None,
         }
