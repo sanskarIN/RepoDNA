@@ -4,9 +4,9 @@ use repodna_app::{AnalysisOutcome, AppError, report_bundle, run_analysis, write_
 use repodna_core::confidence::Confidence;
 use repodna_core::finding::highlights;
 use repodna_core::model::artifact::RepositoryDna;
-use repodna_report::{ReportOptions, json_report, markdown_report};
+use repodna_report::{ReportOptions, markdown_report};
 
-use super::{Ctx, print};
+use super::{Ctx, print, print_json_report};
 use crate::cli::{AnalyzeCmd, AnalyzeFormat};
 use crate::term::{Style, thousands, wrap};
 
@@ -246,7 +246,7 @@ pub fn run(ctx: &Ctx, cmd: &AnalyzeCmd) -> Result<(), AppError> {
                 )));
             }
         }
-        AnalyzeFormat::Json => print(&json_report(dna, report_options.privacy, true)?)?,
+        AnalyzeFormat::Json => print_json_report(dna, report_options.privacy)?,
         AnalyzeFormat::Markdown => print(&markdown_report(dna, &report_options))?,
     }
     if let Some(dir) = &cmd.output {

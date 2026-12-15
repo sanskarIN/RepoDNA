@@ -37,5 +37,7 @@ pub use csv::{CsvTable, csv};
 pub use error::ReportError;
 pub use onboarding::{BundleFile, onboarding_bundle};
 pub use privacy::apply_privacy;
-pub use report::{PROJECT_URL, ReportOptions, html_report, json_report, markdown_report};
+pub use report::{
+    PROJECT_URL, ReportOptions, html_report, json_report, markdown_report, write_json_report,
+};
 pub use sections::{Section, SectionSet};

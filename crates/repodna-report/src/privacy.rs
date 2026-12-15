@@ -9,6 +9,7 @@
 //!   pseudonyms, removes remote URLs (the repository name and owner are kept), and removes
 //!   symbol and function names.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use repodna_core::config::PrivacyPreset;
@@ -89,6 +90,15 @@ pub fn apply_privacy(dna: &RepositoryDna, preset: PrivacyPreset) -> RepositoryDn
     }
     copy.analysis_metadata.privacy.preset = preset;
     copy
+}
+
+/// Reuses a local artifact when no redaction or metadata change is required.
+pub(crate) fn for_report(dna: &RepositoryDna, preset: PrivacyPreset) -> Cow<'_, RepositoryDna> {
+    if preset == PrivacyPreset::Local && dna.analysis_metadata.privacy.preset == preset {
+        Cow::Borrowed(dna)
+    } else {
+        Cow::Owned(apply_privacy(dna, preset))
+    }
 }
 
 #[cfg(test)]

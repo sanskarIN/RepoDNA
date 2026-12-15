@@ -25,7 +25,7 @@ pub use error::{AppError, ErrorKind};
 pub use explain::{ExplainOutcome, ExplainRequest, explain, plan_explanation};
 pub use export::{
     DIAGNOSTICS_FOLDER, OUTPUT_MARKER, OutputFile, artifact_file_name, report_bundle, write_bundle,
-    write_file,
+    write_file, write_report_json_file,
 };
 pub use paths::AppPaths;
 pub use source::{

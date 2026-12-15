@@ -2,7 +2,7 @@
 //! (`REPODNA_HOME`), so nothing touches the user's real configuration or data.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use repodna_testkit::{GitRepo, git_available, write_tree};
 use tempfile::TempDir;
@@ -242,6 +242,61 @@ fn prints_version_help_and_usage_errors() {
     let completions = env.run(&["completions", "bash"]);
     assert_eq!(code(&completions), 0);
     assert!(stdout(&completions).contains("repodna"));
+}
+
+#[test]
+fn streamed_json_matches_its_file_and_pipe_contract() {
+    let env = Env::new();
+    let repo = env.work("repo");
+    sample_repo(&repo, false);
+    let analyzed = env.run(&["analyze", &path(&repo), "--format", "json", "--no-store"]);
+    assert_eq!(code(&analyzed), 0, "{}", stderr(&analyzed));
+
+    let mut artifact: serde_json::Value = serde_json::from_slice(&analyzed.stdout).unwrap();
+    artifact["identity"]["name"] = "streamed report".repeat(32_768).into();
+    let source = env.work("saved.repodna");
+    std::fs::write(&source, serde_json::to_vec(&artifact).unwrap()).unwrap();
+    let source = path(&source);
+    let args = [
+        "report",
+        source.as_str(),
+        "--format",
+        "json",
+        "--privacy",
+        "local",
+    ];
+    let output = env.run(&args);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert!(output.stdout.ends_with(b"}\n"));
+    assert!(output.stdout.len() > 256 * 1024);
+
+    let to_file = env.work("file.json");
+    let written = env.run(&[&args[..], &["--output", &path(&to_file)]].concat());
+    assert_eq!(code(&written), 0, "{}", stderr(&written));
+    assert!(written.stdout.is_empty());
+    assert_eq!(std::fs::read(to_file).unwrap(), output.stdout);
+    let exported = env.work("exported.repodna");
+    let export = env.run(&[
+        "export",
+        &source,
+        "--privacy",
+        "local",
+        "--output",
+        &path(&exported),
+    ]);
+    assert_eq!(code(&export), 0, "{}", stderr(&export));
+    assert_eq!(std::fs::read(exported).unwrap(), output.stdout);
+
+    let mut child = env
+        .command(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let closed = child.wait_with_output().unwrap();
+    assert_eq!(code(&closed), 0, "{}", stderr(&closed));
+    assert!(!stderr(&closed).contains("cannot write to standard output"));
 }
 
 #[test]
