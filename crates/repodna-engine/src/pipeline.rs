@@ -388,7 +388,7 @@ pub fn analyze(
         },
         cancel,
     )?;
-    let discovery_status = if scan.truncated || !scan.errors.is_empty() {
+    let discovery_status = if scan.truncated || !scan.errors.is_empty() || scan.read_failures > 0 {
         AnalyzerStatus::Partial
     } else {
         AnalyzerStatus::Completed
@@ -407,17 +407,30 @@ pub fn analyze(
             scan.errors.len()
         ));
     }
+    if scan.read_failures > 0 {
+        warnings.push(format!(
+            "{} changed or unreadable; file content was excluded.",
+            count(scan.read_failures, "discovered file", "discovered files")
+        ));
+    }
     if stages.contains(Stage::Parsing) {
-        let (status, message) = if scan.tokens_truncated {
-            (
+        let (status, message) = match (scan.read_failures > 0, scan.tokens_truncated) {
+            (true, true) => (
+                AnalyzerStatus::Partial,
+                "Skipped changed or unreadable files; the token budget also limited duplication and similarity coverage.",
+            ),
+            (true, false) => (
+                AnalyzerStatus::Partial,
+                "Parsed during the file pass; changed or unreadable files were excluded.",
+            ),
+            (false, true) => (
                 AnalyzerStatus::Partial,
                 "Parsed during the file pass. The token budget was reached, so duplication and similarity cover only part of the code.",
-            )
-        } else {
-            (
+            ),
+            (false, false) => (
                 AnalyzerStatus::Completed,
                 "Parsed during the file pass; its time is included in discovery.",
-            )
+            ),
         };
         recorder.record(Stage::Parsing, status, message);
     } else {
@@ -1060,6 +1073,69 @@ mod tests {
         assert!(dna.metrics.get("structure.files").is_some());
         assert!(!dna.analysis_metadata.partial);
         assert!(!dna.analysis_metadata.privacy.network_used);
+    }
+
+    #[test]
+    fn later_chunk_mutations_mark_scan_partial_without_mixing_observations() {
+        use repodna_core::config::Parallelism;
+        use repodna_core::model::structure::SkipReason;
+
+        for workers in [1, 4] {
+            let dir = tempfile::tempdir().unwrap();
+            for index in 0..crate::scan::CHUNK {
+                std::fs::write(
+                    dir.path().join(format!("a{index:04}.rs")),
+                    "pub fn stable() {}\n",
+                )
+                .unwrap();
+            }
+            let changed = dir.path().join("z-changed.rs");
+            let removed = dir.path().join("z-removed.rs");
+            let stable = dir.path().join("z-stable.rs");
+            let original = "pub fn original() {}\n";
+            std::fs::write(&changed, original).unwrap();
+            std::fs::write(&removed, original).unwrap();
+            std::fs::write(&stable, original).unwrap();
+
+            let mut request = request(dir.path(), AnalysisProfile::Quick);
+            request.config.performance.parallelism = Parallelism::Threads(workers);
+            let before = analyze(&request, &CancellationToken::new()).unwrap();
+            assert_eq!(status(&before, Stage::Discovery), AnalyzerStatus::Completed);
+            assert_eq!(status(&before, Stage::Parsing), AnalyzerStatus::Completed);
+
+            request.progress = Progress::new(move |event| {
+                if let ProgressEvent::Files { done, .. } = event
+                    && *done == crate::scan::CHUNK
+                {
+                    // Discovery is already complete and the later chunk has
+                    // not started, so this does not depend on thread timing.
+                    std::fs::write(&changed, "pub fn changed_and_longer() {}\n").unwrap();
+                    std::fs::remove_file(&removed).unwrap();
+                }
+            });
+            let dna = analyze(&request, &CancellationToken::new()).unwrap();
+            assert_eq!(status(&dna, Stage::Discovery), AnalyzerStatus::Partial);
+            assert_eq!(status(&dna, Stage::Parsing), AnalyzerStatus::Partial);
+            assert_eq!(dna.structure.status, SectionStatus::Partial);
+            assert!(!dna.analysis_metadata.partial);
+            assert!(dna.analysis_metadata.warnings.iter().any(|warning| {
+                warning.contains("2 discovered files changed or unreadable")
+            }));
+
+            for name in ["z-changed.rs", "z-removed.rs", "z-stable.rs"] {
+                let file = dna.structure.files.iter().find(|file| file.path == name).unwrap();
+                assert_eq!(file.bytes, original.len() as u64);
+                if name == "z-stable.rs" {
+                    assert!(file.hash.is_some());
+                    assert_eq!(file.skipped, None);
+                } else {
+                    assert_eq!(file.skipped, Some(SkipReason::Unreadable));
+                    assert!(file.hash.is_none());
+                    assert!(file.lines.is_none());
+                    assert!(file.analysis.is_none());
+                }
+            }
+        }
     }
 
     #[test]

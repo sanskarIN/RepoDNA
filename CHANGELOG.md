@@ -21,7 +21,9 @@ Changes after v1.6.2 will be documented here.
 - Preserve distinct repository paths by reporting names that cannot be
   represented as UTF-8 instead of collapsing them into identical report entries.
   Report incomplete discovery when ignore rules fail to apply or file metadata
-  cannot be read.
+  cannot be read. Exclude files whose read fails or no longer matches their
+  observed size, and mark the scan partial rather than combining stale totals
+  with different file contents.
 - Fall back to the built-in Windows ZIP extractor when Git Bash lacks
   `unzip`, while retaining release archive checksum verification.
 

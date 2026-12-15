@@ -41,7 +41,7 @@ use crate::{EngineError, Progress, ProgressEvent};
 pub const MAX_TOKENS: usize = 12_000_000;
 
 /// Files processed per parallel chunk.
-const CHUNK: usize = 512;
+pub(crate) const CHUNK: usize = 512;
 
 /// A content-addressed cache of per-file lexical analysis results.
 ///
@@ -123,6 +123,8 @@ pub struct ScanResult {
     pub truncated: bool,
     /// Problems during discovery.
     pub errors: Vec<String>,
+    /// Files whose contents were unreadable or did not match discovery.
+    pub read_failures: u64,
     /// Ignore patterns applied.
     pub ignore_patterns: Vec<String>,
     /// Some files were not tokenized because the token budget was spent.
@@ -198,6 +200,9 @@ fn linguist_attributes(files: &[DiscoveredFile]) -> (LinguistAttributes, Vec<Str
         let ReadOutcome::Content(content) = read_file(&file.absolute, MAX_ATTRIBUTES_BYTES) else {
             continue;
         };
+        if content.bytes != file.bytes {
+            continue;
+        }
         let Some(text) = content.text.as_deref() else {
             continue;
         };
@@ -292,9 +297,10 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
         record.binary = true;
     } else {
         match read_file(&discovered.absolute, config.analysis.max_file_bytes) {
-            ReadOutcome::TooLarge { .. } => record.skipped = Some(SkipReason::TooLarge),
-            ReadOutcome::Unreadable(_) => record.skipped = Some(SkipReason::Unreadable),
-            ReadOutcome::Content(content) => {
+            ReadOutcome::TooLarge { bytes } if bytes == discovered.bytes => {
+                record.skipped = Some(SkipReason::TooLarge);
+            }
+            ReadOutcome::Content(content) if content.bytes == discovered.bytes => {
                 record.hash = Some(content.short_hash());
                 record.binary = content.binary;
                 processed.file.sha256 = Some(content.sha256);
@@ -395,6 +401,9 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
                     }
                 }
             }
+            // Do not mix a new version's hashes, parser observations, or cache
+            // results with the original discovery record.
+            _ => record.skipped = Some(SkipReason::Unreadable),
         }
     }
     record.language = language;
@@ -515,6 +524,8 @@ pub fn scan_files(
             result.secrets.extend(item.secrets);
             result.patterns.extend(item.patterns);
             result.security_files_scanned += u64::from(item.security_scanned);
+            result.read_failures +=
+                u64::from(item.file.record.skipped == Some(SkipReason::Unreadable));
             result.files.push(item.file);
         }
         if let Some(cache) = options.cache {
