@@ -280,6 +280,36 @@ mod tests {
     }
 
     #[test]
+    fn repository_relative_preserves_unicode() {
+        let root = Path::new("repository");
+        assert_eq!(
+            relative_to(root, &root.join("src�.rs")).as_deref(),
+            Some("src�.rs")
+        );
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn repository_relative_rejects_non_unicode_os_strings() {
+        use std::ffi::OsString;
+        #[cfg(unix)]
+        let names = {
+            use std::os::unix::ffi::OsStringExt;
+            [OsString::from_vec(vec![0xff]), OsString::from_vec(vec![0xfe])]
+        };
+        #[cfg(windows)]
+        let names = {
+            use std::os::windows::ffi::OsStringExt;
+            [OsString::from_wide(&[0xd800]), OsString::from_wide(&[0xd801])]
+        };
+        let root = Path::new("repository");
+        for name in names {
+            assert_eq!(name.to_string_lossy(), "�");
+            assert_eq!(relative_to(root, &root.join(name)), None);
+        }
+    }
+
+    #[test]
     fn splits_components() {
         assert_eq!(parent("a/b/c.rs"), "a/b");
         assert_eq!(parent("c.rs"), "");

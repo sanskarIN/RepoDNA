@@ -551,7 +551,9 @@ mod tests {
         assert!(!one.truncated);
     }
 
-    #[cfg(unix)]
+    // The Linux CI filesystem accepts non-UTF-8 byte names. APFS rejects our
+    // fixture before discovery runs; core path tests exercise it in memory.
+    #[cfg(target_os = "linux")]
     #[test]
     fn rejects_unrepresentable_paths_without_aliasing_valid_names() {
         use std::ffi::OsStr;
