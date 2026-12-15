@@ -1,12 +1,14 @@
 //! Full reports: JSON, Markdown, and HTML.
 
+use std::io::{self, Write};
+
 use repodna_core::config::{PrivacyPreset, ReportConfig, ReportTheme};
 use repodna_core::model::artifact::RepositoryDna;
 
 use crate::content::{ContentOptions, report, signature};
 use crate::doc::Inline;
 use crate::html::{self, Page};
-use crate::privacy::apply_privacy;
+use crate::privacy::for_report;
 use crate::sections::SectionSet;
 use crate::{ReportError, markdown};
 
@@ -74,19 +76,35 @@ pub fn json_report(
     privacy: PrivacyPreset,
     pretty: bool,
 ) -> Result<String, ReportError> {
-    let dna = apply_privacy(dna, privacy);
+    let dna = for_report(dna, privacy);
     let mut json = if pretty {
-        serde_json::to_string_pretty(&dna)?
+        serde_json::to_string_pretty(dna.as_ref())?
     } else {
-        serde_json::to_string(&dna)?
+        serde_json::to_string(dna.as_ref())?
     };
     json.push('\n');
     Ok(json)
 }
 
+/// Writes exactly the JSON report representation followed by a newline.
+pub fn write_json_report(
+    mut writer: impl Write,
+    dna: &RepositoryDna,
+    privacy: PrivacyPreset,
+    pretty: bool,
+) -> io::Result<()> {
+    let dna = for_report(dna, privacy);
+    if pretty {
+        serde_json::to_writer_pretty(&mut writer, dna.as_ref())?;
+    } else {
+        serde_json::to_writer(&mut writer, dna.as_ref())?;
+    }
+    writer.write_all(b"\n")
+}
+
 /// The full report as Markdown.
 pub fn markdown_report(dna: &RepositoryDna, options: &ReportOptions) -> String {
-    let dna = apply_privacy(dna, options.privacy);
+    let dna = for_report(dna, options.privacy);
     let blocks = report(&dna, options.sections, ContentOptions::default());
     let mut out = markdown::render(&blocks);
     out.push_str("---\n\n");
@@ -102,7 +120,7 @@ pub fn markdown_report(dna: &RepositoryDna, options: &ReportOptions) -> String {
 
 /// The full report as a self-contained HTML page.
 pub fn html_report(dna: &RepositoryDna, options: &ReportOptions) -> String {
-    let dna = apply_privacy(dna, options.privacy);
+    let dna = for_report(dna, options.privacy);
     let blocks = report(
         &dna,
         options.sections,
@@ -133,6 +151,29 @@ mod tests {
     use repodna_core::model::identity::RepositoryIdentity;
     use repodna_core::model::metadata::AnalysisMetadata;
     use repodna_core::time::Timestamp;
+
+    #[test]
+    fn streamed_reports_preserve_bytes_and_privacy_for_every_preset() {
+        let dna = artifact();
+        for input in [&dna, &crate::apply_privacy(&dna, PrivacyPreset::Share)] {
+            for preset in [
+                PrivacyPreset::Local,
+                PrivacyPreset::Share,
+                PrivacyPreset::Public,
+            ] {
+                for pretty in [true, false] {
+                    let expected = json_report(input, preset, pretty).unwrap();
+                    let mut bytes = Vec::new();
+                    write_json_report(&mut bytes, input, preset, pretty).unwrap();
+                    assert_eq!(bytes, expected.as_bytes(), "{preset:?}/{pretty}");
+                }
+            }
+        }
+        assert!(matches!(
+            for_report(&dna, PrivacyPreset::Local),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
 
     fn artifact() -> RepositoryDna {
         let mut dna = RepositoryDna::new(

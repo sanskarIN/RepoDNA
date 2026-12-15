@@ -13,14 +13,14 @@ pub mod report;
 pub mod serve;
 pub mod views;
 
-use std::io::Write;
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use repodna_app::{
     AnalyzeOptions, AppError, AppPaths, ConfigOptions, Loaded, Overrides, Source, write_file,
 };
 use repodna_core::CancellationToken;
-use repodna_core::config::Config;
+use repodna_core::config::{Config, PrivacyPreset};
 use repodna_core::model::artifact::RepositoryDna;
 use repodna_engine::{FetchOptions, Progress};
 use repodna_git::url::UrlPolicy;
@@ -194,6 +194,18 @@ pub fn print(text: &str) -> Result<(), AppError> {
             }
         })
         .and_then(|()| out.flush());
+    stdout_result(result)
+}
+
+/// Streams a JSON report to standard output without an intermediate full report.
+pub fn print_json_report(dna: &RepositoryDna, privacy: PrivacyPreset) -> Result<(), AppError> {
+    let mut out = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
+    let result =
+        repodna_report::write_json_report(&mut out, dna, privacy, true).and_then(|()| out.flush());
+    stdout_result(result)
+}
+
+fn stdout_result(result: io::Result<()>) -> Result<(), AppError> {
     match result {
         Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(AppError::internal(
             format!("cannot write to standard output: {error}"),

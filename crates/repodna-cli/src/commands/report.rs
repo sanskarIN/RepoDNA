@@ -5,17 +5,17 @@ use std::path::PathBuf;
 
 use repodna_app::{
     AppError, OutputFile, artifact_file_name, import_artifact, report_bundle, write_bundle,
-    write_file,
+    write_file, write_report_json_file,
 };
 use repodna_core::config::PrivacyPreset;
 use repodna_report::badge::{BadgeKind, badge, markdown_snippet, render_badge};
 use repodna_report::{
-    CsvTable, ReportOptions, SectionSet, apply_privacy, csv, html_report, json_report,
-    markdown_report, onboarding_bundle,
+    CsvTable, ReportOptions, SectionSet, apply_privacy, csv, html_report, markdown_report,
+    onboarding_bundle,
 };
 use serde_json::json;
 
-use super::{Ctx, print, to_json};
+use super::{Ctx, print, print_json_report, to_json};
 use crate::cli::{
     BadgeCmd, CardCmd, CardFormat, ExportCmd, ImportCmd, ListCmd, ListFormat, OnboardingCmd,
     ReportCmd, ReportFormat,
@@ -75,11 +75,14 @@ pub fn run_report(ctx: &Ctx, cmd: &ReportCmd) -> Result<(), AppError> {
             &markdown_report(dna, &options),
             cmd.force,
         ),
-        ReportFormat::Json => ctx.emit(
-            cmd.output.as_ref(),
-            &json_report(dna, options.privacy, true)?,
-            cmd.force,
-        ),
+        ReportFormat::Json => match &cmd.output {
+            Some(path) => {
+                write_report_json_file(path, dna, options.privacy, cmd.force)?;
+                ctx.note(&format!("Wrote {}", path.display()));
+                Ok(())
+            }
+            None => print_json_report(dna, options.privacy),
+        },
         ReportFormat::Csv => {
             let shared = apply_privacy(dna, options.privacy);
             let table = table.unwrap_or(CsvTable::Findings);
@@ -170,12 +173,11 @@ pub fn run_onboarding(ctx: &Ctx, cmd: &OnboardingCmd) -> Result<(), AppError> {
 /// Runs `repodna export`.
 pub fn run_export(ctx: &Ctx, cmd: &ExportCmd) -> Result<(), AppError> {
     let loaded = ctx.load(&cmd.target, &cmd.analysis)?;
-    let json = json_report(&loaded.dna, cmd.privacy.into(), true)?;
     let path = cmd
         .output
         .clone()
         .unwrap_or_else(|| PathBuf::from(artifact_file_name(&loaded.dna)));
-    write_file(&path, json.as_bytes(), cmd.force)?;
+    write_report_json_file(&path, &loaded.dna, cmd.privacy.into(), cmd.force)?;
     print(&format!(
         "Exported {} to {}. `repodna import {}` loads it on another machine.",
         loaded.dna.identity.name,

@@ -10,8 +10,8 @@
 //! versions are rejected with an actionable error.
 
 use std::fs::{self, File};
-use std::io::Write;
-use std::path::Path;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{CoreError, Result};
@@ -124,15 +124,67 @@ pub fn to_json(artifact: &RepositoryDna, pretty: bool) -> Result<String> {
     })
 }
 
-/// Writes an artifact atomically.
+/// Writes an artifact atomically without building a second complete JSON buffer.
 pub fn write_artifact(path: &Path, artifact: &RepositoryDna, pretty: bool) -> Result<()> {
-    let mut json = to_json(artifact, pretty)?;
-    json.push('\n');
-    write_atomic(path, json.as_bytes())
+    write_atomic_with(path, |writer| {
+        if pretty {
+            serde_json::to_writer_pretty(&mut *writer, artifact)?;
+        } else {
+            serde_json::to_writer(&mut *writer, artifact)?;
+        }
+        writer.write_all(b"\n")
+    })
 }
 
 /// Writes bytes to `path` atomically, creating parent directories as needed.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic_with(path, |writer| writer.write_all(bytes))
+}
+
+struct StagingPath(PathBuf);
+
+impl Drop for StagingPath {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
+fn create_staging(
+    parent: &Path,
+    dest: &Path,
+    mut next_id: impl FnMut() -> u64,
+) -> io::Result<(StagingPath, File)> {
+    for _ in 0..128 {
+        let name = format!(".repodna-write.{}.{}.tmp", std::process::id(), next_id());
+        // Never open the final path early, even for a requested name in the
+        // staging namespace (Windows filesystems are usually case-insensitive).
+        if dest
+            .file_name()
+            .is_some_and(|dest| dest.eq_ignore_ascii_case(std::ffi::OsStr::new(&name)))
+        {
+            continue;
+        }
+        let path = parent.join(name);
+        match File::create_new(&path) {
+            Ok(file) => return Ok((StagingPath(path), file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not reserve an unused RepoDNA staging file",
+    ))
+}
+
+/// Generates a file with a bounded buffer and publishes it only after the writer
+/// succeeds and the file is flushed and synced. An error keeps the previous file.
+pub fn write_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> Result<()> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
     let parent = match path.parent() {
@@ -140,29 +192,22 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         _ => std::env::current_dir().map_err(|source| CoreError::io(path, source))?,
     };
     fs::create_dir_all(&parent).map_err(|source| CoreError::io(&parent, source))?;
-    let file_name = path.file_name().map_or_else(
-        || "output".into(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let temporary = parent.join(format!(
-        ".{file_name}.{}.{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
 
-    let result = (|| -> std::io::Result<()> {
-        let mut file = File::create(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, path)
+    let (mut temporary, file) =
+        create_staging(&parent, path, || COUNTER.fetch_add(1, Ordering::Relaxed))
+            .map_err(|source| CoreError::io(path, source))?;
+    let result = (|| -> io::Result<()> {
+        let mut writer = BufWriter::with_capacity(64 * 1024, file);
+        write(&mut writer)?;
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        drop(writer);
+        fs::rename(&temporary.0, path)?;
+        // After publication the staging name is no longer ours.
+        temporary.0.clear();
+        Ok(())
     })();
-    if let Err(source) = result {
-        // Best effort: never leave temporary files behind.
-        let _ = fs::remove_file(&temporary);
-        return Err(CoreError::io(path, source));
-    }
-    Ok(())
+    result.map_err(|source| CoreError::io(path, source))
 }
 
 #[cfg(test)]
@@ -206,6 +251,108 @@ mod tests {
             1,
             "no temporary files remain: {leftovers:?}"
         );
+    }
+
+    #[test]
+    fn streamed_artifact_is_byte_identical_to_the_in_memory_encoder() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("out.json");
+        let mut dna = artifact();
+        dna.identity.name = "quote \" and newline \n and 界".into();
+        for pretty in [true, false] {
+            write_artifact(&path, &dna, pretty).unwrap();
+            let expected = to_json(&dna, pretty).unwrap() + "\n";
+            assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
+        }
+    }
+
+    #[test]
+    fn failed_stream_keeps_the_last_complete_file_and_cleans_its_stage() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("out");
+        write_atomic(&path, b"previous complete output").unwrap();
+        let error = write_atomic_with(&path, |writer| {
+            writer.write_all(&vec![b'x'; 128 * 1024])?;
+            Err(io::Error::other("simulated output failure"))
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("simulated output failure"));
+        assert_eq!(fs::read(&path).unwrap(), b"previous complete output");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        write_atomic(&path, b"successful retry").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"successful retry");
+    }
+
+    #[test]
+    fn staging_ignores_a_previous_file_and_does_not_open_the_destination() {
+        let directory = tempfile::tempdir().unwrap();
+        let filename = |id| format!(".repodna-write.{}.{id}.tmp", std::process::id());
+        let existing = directory.path().join(filename(1));
+        fs::write(&existing, b"unrelated staging residue").unwrap();
+        let destination = directory.path().join(filename(2));
+        let mut ids = 1..;
+        let (stage, mut file) =
+            create_staging(directory.path(), &destination, || ids.next().unwrap()).unwrap();
+        assert_eq!(stage.0, directory.path().join(filename(3)));
+        file.write_all(b"owned staged bytes").unwrap();
+        assert_eq!(fs::read(existing).unwrap(), b"unrelated staging residue");
+        assert!(!destination.exists());
+        drop(file);
+        drop(stage);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn staging_accepts_a_maximum_length_destination_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("r".repeat(255));
+        write_atomic(&path, b"complete report").unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"complete report");
+    }
+
+    #[test]
+    fn failed_rename_cleans_the_stage_without_touching_existing_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("existing-directory");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("mine"), b"untouched").unwrap();
+        assert!(write_atomic(&path, b"failed replacement").is_err());
+        assert_eq!(fs::read(path.join("mine")).unwrap(), b"untouched");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn interrupted_stream_keeps_previous_output_and_can_retry() {
+        let variable = "REPODNA_INTERRUPTED_ATOMIC_WRITE_CHILD";
+        if let Some(path) = std::env::var_os(variable) {
+            write_atomic_with(Path::new(&path), |writer| {
+                writer.write_all(&vec![b'x'; 128 * 1024])?;
+                writer.flush()?;
+                // Simulate abruptly exiting after the stage has real bytes on
+                // disk but before sync/rename; no Rust destructors run.
+                std::process::exit(73);
+            })
+            .unwrap();
+            unreachable!("test child must terminate before publication");
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("out");
+        write_atomic(&path, b"previous complete output").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "io::tests::interrupted_stream_keeps_previous_output_and_can_retry",
+            ])
+            .env(variable, &path)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(73));
+        assert_eq!(fs::read(&path).unwrap(), b"previous complete output");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+        write_atomic(&path, b"successful retry").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"successful retry");
     }
 
     #[test]
