@@ -295,12 +295,18 @@ mod tests {
         #[cfg(unix)]
         let names = {
             use std::os::unix::ffi::OsStringExt;
-            [OsString::from_vec(vec![0xff]), OsString::from_vec(vec![0xfe])]
+            [
+                OsString::from_vec(vec![0xff]),
+                OsString::from_vec(vec![0xfe]),
+            ]
         };
         #[cfg(windows)]
         let names = {
             use std::os::windows::ffi::OsStringExt;
-            [OsString::from_wide(&[0xd800]), OsString::from_wide(&[0xd801])]
+            [
+                OsString::from_wide(&[0xd800]),
+                OsString::from_wide(&[0xd801]),
+            ]
         };
         let root = Path::new("repository");
         for name in names {
