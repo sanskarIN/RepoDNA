@@ -1,7 +1,7 @@
 //! Reading file contents safely.
 
-use std::fs::File;
-use std::io::Read;
+use std::fs::{File, Metadata};
+use std::io::{self, Read};
 use std::path::Path;
 
 use repodna_core::hash::{sha256, to_hex};
@@ -49,7 +49,7 @@ pub enum ReadOutcome {
         /// Size in bytes.
         bytes: u64,
     },
-    /// The file could not be read.
+    /// The file could not be read or changed while being read.
     Unreadable(String),
 }
 
@@ -58,36 +58,66 @@ pub fn looks_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0)
 }
 
-/// Reads a file of at most `max_bytes` bytes.
-///
-/// Symbolic links are never followed: callers pass paths produced by the walker, which
-/// reports links separately, and the file type is re-checked here before opening.
+/// Reads a file of at most `max_bytes` bytes, or reports that its observed
+/// content was incomplete. A regular-file check precedes opening; this is a
+/// best-effort consistency check, not an operating-system snapshot.
 pub fn read_file(path: &Path, max_bytes: u64) -> ReadOutcome {
-    let metadata = match std::fs::symlink_metadata(path) {
+    read_file_with(path, max_bytes, |reader, buffer| {
+        reader.read_to_end(buffer).map(|_| ())
+    })
+}
+
+fn same_file_observation(before: &Metadata, after: &Metadata) -> bool {
+    if !after.is_file() || before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (before.dev(), before.ino(), before.ctime(), before.ctime_nsec())
+            != (after.dev(), after.ino(), after.ctime(), after.ctime_nsec())
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn read_file_with(
+    path: &Path,
+    max_bytes: u64,
+    transfer: impl FnOnce(&mut dyn Read, &mut Vec<u8>) -> io::Result<()>,
+) -> ReadOutcome {
+    let before = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) => return ReadOutcome::Unreadable(error.to_string()),
     };
-    if !metadata.file_type().is_file() {
+    if !before.is_file() {
         return ReadOutcome::Unreadable("not a regular file".to_owned());
     }
-    if metadata.len() > max_bytes {
+    if before.len() > max_bytes {
         return ReadOutcome::TooLarge {
-            bytes: metadata.len(),
+            bytes: before.len(),
         };
     }
-    let mut buffer = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
-    let read = File::open(path).and_then(|file| {
-        // Never read beyond the limit, even if the file grew after the metadata check.
-        file.take(max_bytes.saturating_add(1))
-            .read_to_end(&mut buffer)
-    });
-    if let Err(error) = read {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) => return ReadOutcome::Unreadable(error.to_string()),
+    };
+    // The one-byte probe detects growth beyond the observed size without
+    // reading up to the full configured cap. No retries or second file-sized
+    // allocations are needed to reject incomplete input.
+    let mut buffer = Vec::with_capacity(usize::try_from(before.len()).unwrap_or(0));
+    let mut bounded = (&file).take(before.len().saturating_add(1));
+    if let Err(error) = transfer(&mut bounded, &mut buffer) {
         return ReadOutcome::Unreadable(error.to_string());
     }
-    if buffer.len() as u64 > max_bytes {
-        return ReadOutcome::TooLarge {
-            bytes: buffer.len() as u64,
-        };
+    let after = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) => return ReadOutcome::Unreadable(error.to_string()),
+    };
+    if buffer.len() as u64 != before.len() || !same_file_observation(&before, &after) {
+        return ReadOutcome::Unreadable("file changed or ended early while being read".to_owned());
     }
     ReadOutcome::Content(content_from_owned_bytes(buffer))
 }
@@ -225,6 +255,49 @@ mod tests {
                 ReadOutcome::Content(content_from_bytes(input)),
             );
         }
+    }
+
+    #[test]
+    fn rejects_short_reads_and_observed_changes_before_hashing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.rs");
+        std::fs::write(&path, b"fn stable() {}\n").unwrap();
+        let short = read_file_with(&path, 1024, |reader, buffer| {
+            reader.take(3).read_to_end(buffer).map(|_| ())
+        });
+        assert!(matches!(short, ReadOutcome::Unreadable(_)));
+
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let new = old + std::time::Duration::from_secs(120);
+        let handle = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        handle.set_modified(old).unwrap();
+        let same_length_change = read_file_with(&path, 1024, |reader, buffer| {
+            reader.read_to_end(buffer)?;
+            handle.set_modified(new)
+        });
+        assert!(matches!(same_length_change, ReadOutcome::Unreadable(_)));
+
+        // A complete, now stable read is still accepted after either rejection.
+        assert_eq!(
+            read_file(&path, 1024),
+            ReadOutcome::Content(content_from_bytes(b"fn stable() {}\n"))
+        );
+    }
+
+    #[test]
+    fn rejects_growth_using_only_the_observed_size_plus_one_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("growth.rs");
+        std::fs::write(&path, b"abcd").unwrap();
+        let outcome = read_file_with(&path, 5, |reader, buffer| {
+            let mut append = std::fs::OpenOptions::new().append(true).open(&path)?;
+            std::io::Write::write_all(&mut append, b"efghijkl")?;
+            reader.read_to_end(buffer)?;
+            assert_eq!(buffer.len(), 5);
+            Ok(())
+        });
+        assert!(matches!(outcome, ReadOutcome::Unreadable(_)));
+        assert_eq!(read_file(&path, 5), ReadOutcome::TooLarge { bytes: 12 });
     }
 
     #[test]
