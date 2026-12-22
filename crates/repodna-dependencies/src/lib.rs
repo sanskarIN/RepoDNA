@@ -12,7 +12,8 @@ pub mod providers;
 pub mod yaml;
 
 pub use aggregate::{
-    DeclaredEntrypoint, DependencyAnalysis, DependencyFile, analyze, is_dependency_file,
+    DeclaredEntrypoint, DependencyAnalysis, DependencyFile, ManifestDeclaration, analyze,
+    analyze_with_declarations, is_dependency_file,
 };
 pub use model::{DeclaredDependency, EcosystemProvider, FileMatch, ParsedLockfile, ParsedManifest};
 pub use providers::builtin_providers;
