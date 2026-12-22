@@ -3163,6 +3163,7 @@ dependencies = [
  "repodna-core",
  "repodna-dependencies",
  "repodna-parser",
+ "serde",
 ]
 
 [[package]]
