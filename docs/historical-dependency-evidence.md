@@ -14,7 +14,8 @@ parsed, symlink/ambiguous path, byte or count limit, or unresolved explicit
 workspace inheritance makes the count unavailable rather than zero. A verified
 empty supported inventory is zero, not proof that an ecosystem has no
 dependencies. The artifact's existing optional snapshot field and notes carry
-the distinction.
+the distinction. Cargo workspace inheritance uses the existing lexical lookup;
+it does not evaluate membership globs, excludes, or Cargo metadata.
 
 The recent history view compares the latest analyzed commit with its selected
 older committed endpoint. Changes are attributed to the declaring manifest,
