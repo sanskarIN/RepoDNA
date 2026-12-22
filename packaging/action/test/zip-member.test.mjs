@@ -12,10 +12,10 @@ const call = (...args) => spawnSync("bash", [fixture, ...args], { encoding: "utf
 test("reports a missing ZIP extractor clearly", () => {
   const result = call("none", "unused.zip", "expected/repodna.exe");
   assert.equal(result.status, 1, result.error?.message ?? result.stderr);
-  assert.match(result.stderr, /ZIP extraction requires unzip or Windows tar\.exe/);
+  assert.match(result.stderr, /Windows ZIP extraction requires Windows PowerShell and Git Bash cygpath/);
 });
 
-test("Windows built-in tar extracts only the requested ZIP member", {
+test("Windows PowerShell streams only the exact ZIP member", {
   skip: process.platform !== "win32",
 }, () => {
   const work = mkdtempSync(join(dirname(fixture), "zip control "));
@@ -34,6 +34,13 @@ test("Windows built-in tar extracts only the requested ZIP member", {
     const missing = call("native", systemDir, zip, "expected/missing.exe");
     assert.notEqual(missing.status, 0);
     assert.equal(missing.stdout, "");
+    const duplicate = join(work, "two same members.zip");
+    const repeated = spawnSync(tar, ["-a", "-cf", duplicate,
+      "expected/repodna.exe", "expected/repodna.exe"], { cwd: work });
+    assert.equal(repeated.status, 0, repeated.error?.message ?? repeated.stderr?.toString());
+    const ambiguous = call("native", systemDir, duplicate, "expected/repodna.exe");
+    assert.notEqual(ambiguous.status, 0);
+    assert.equal(ambiguous.stdout, "");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
