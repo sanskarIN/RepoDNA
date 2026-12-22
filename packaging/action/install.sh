@@ -81,8 +81,8 @@ fi
 
 case "$archive" in
   *.zip)
-    # Git Bash may not have unzip on Windows runners. The built-in tar.exe
-    # (bsdtar) reads ZIPs. Stream only the expected member;
+    # Git Bash may not have unzip on Windows runners. Windows PowerShell
+    # validates and streams only the exact expected member;
     # no extractor is allowed to create paths or links from the ZIP itself.
     if ! bash "$(dirname "$0")/read-zip-member.sh" \
       "$work/$archive" "$name/$binary" > "$work/$binary" ||
