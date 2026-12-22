@@ -6,7 +6,28 @@ All notable changes to RepoDNA are documented in this file. The format is based 
 
 ## [Unreleased]
 
-Changes after v1.6.1 will be documented here.
+Changes after v1.6.2 will be documented here.
+
+## [1.6.2] - 2026-12-22
+
+### Added
+
+- Add the native repodna impact command for tracing potentially affected files,
+  tests and modules from explicit changed paths or two committed Git trees.
+  Report deterministic dependency witnesses, cycles and graph limits. This is
+  static evidence, not runtime coverage. It adds no browser or desktop controls.
+- Include historical dependency declarations in Time Machine samples and recent
+  history comparisons. Separate unavailable evidence from a verified zero, and
+  reuse complete results for unchanged manifest inventories. Counts describe
+  supported manifests, not lockfile resolutions or vulnerability findings.
+
+### Fixed
+
+- Allow the GitHub Action installer to read its ZIP on Windows Git Bash when
+  unzip is unavailable by using native Windows tar.exe. Validate the requested
+  archive member and preserve checksum verification.
+- Keep the standalone desktop Cargo lockfile aligned with the architecture
+  crate's dependencies without changing third-party versions.
 
 ## [1.6.1] - 2026-12-10
 
@@ -1268,7 +1289,7 @@ every conclusion backed by evidence.
   linear-time regular expressions, and local storage in SQLite that can be checked,
   repaired, and cleaned.
 
-[Unreleased]: https://github.com/sanskarIN/RepoDNA/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/sanskarIN/RepoDNA/compare/v1.6.1...HEAD
 [1.5.2]: https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.2
 [1.5.1]: https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.1
 [1.5.0]: https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.0
