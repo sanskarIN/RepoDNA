@@ -109,7 +109,7 @@ fn verify_clean(
         .map_err(git_error)?;
     if dirty || before != head || resolve_commit(runner, root, "HEAD", cancel)? != head {
         return Err(AppError::input(
-            "Git impact requires a clean worktree at the analyzed HEAD throughout analysis",
+            "Git impact requires a clean worktree at the analyzed HEAD at both verification checkpoints",
         )
         .with_hint(EXPLICIT_HINT));
     }
@@ -281,10 +281,10 @@ pub fn run(ctx: &Ctx, cmd: &ImpactCmd) -> Result<(), AppError> {
             || loaded.dna.analysis_metadata.revision.as_deref() != Some(snapshot.head.as_str())
             || loaded.dna.analysis_metadata.dirty != Some(false)
         {
-            return Err(
-                AppError::input("analysis is not an exact clean snapshot of Git HEAD")
-                    .with_hint(EXPLICIT_HINT),
-            );
+            return Err(AppError::input(
+                "analysis metadata does not identify the selected clean Git HEAD",
+            )
+            .with_hint(EXPLICIT_HINT));
         }
         verify_clean(
             &snapshot.runner,

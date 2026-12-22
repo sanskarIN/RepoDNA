@@ -16,9 +16,12 @@ Match the path case recorded by the analyzer. Repeat the option to combine
 changes. Explicit paths also work for an artifact, archive, or saved scan.
 
 Git mode compares the two **committed trees** (not their merge base). It
-requires the local repository root, an exact usable `HEAD`, and a clean
-working tree throughout the scan. A staged or unstaged change or untracked
-non-ignored file fails instead of being silently omitted. The output records
+requires the local repository root, resolves `HEAD` to an exact commit, and
+checks worktree cleanliness and HEAD at the entry and exit checkpoints. A
+staged or unstaged change or untracked non-ignored file detected at either
+checkpoint fails. The scan reads the working tree, not an immutable Git tree;
+short-lived changes between checks can go undetected. Keep the worktree
+unchanged while scanning. The output records
 the full base and head IDs. Rename detection is deliberately disabled and the
 two paths appear as an addition and a deletion; an absent old path has no
 guaranteed witness in the final graph. Use separate before/after artifacts if
