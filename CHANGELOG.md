@@ -24,8 +24,8 @@ Changes after v1.6.2 will be documented here.
 ### Fixed
 
 - Allow the GitHub Action installer to read its ZIP on Windows Git Bash when
-  unzip is unavailable by using native Windows tar.exe. Validate the requested
-  archive member and preserve checksum verification.
+  unzip is unavailable by streaming the exact executable with Windows PowerShell.
+  Verify the observed byte count and preserve checksum verification.
 - Keep the standalone desktop Cargo lockfile aligned with the architecture
   crate's dependencies without changing third-party versions.
 
