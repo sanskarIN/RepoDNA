@@ -1,15 +1,16 @@
 //! The evolution stage: snapshots, historical architecture, evolution analysis, and recent
 //! changes.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use rayon::ThreadPool;
 use rayon::prelude::*;
 use repodna_architecture::{ArchitectureInput, SourceFile};
 use repodna_core::cancel::CancellationToken;
 use repodna_core::config::Config;
-use repodna_core::model::dependencies::{DependencyReport, ManifestKind};
+use repodna_core::model::dependencies::DependencyReport;
 use repodna_core::model::evolution::{
     Snapshot, SnapshotArchitecture, SnapshotDirectory, SnapshotEdge,
 };
@@ -19,13 +20,17 @@ use repodna_core::model::structure::FileCategory;
 use repodna_core::time::SECONDS_PER_DAY;
 use repodna_dependencies::{DependencyFile, analyze, is_dependency_file};
 use repodna_discovery::{ClassificationOverrides, classify};
-use repodna_evolution::recent::{Declaration, diff_dependencies, recent_changes};
+use repodna_evolution::recent::recent_changes;
 use repodna_evolution::snapshots::{build_snapshot, plan_snapshots};
 use repodna_evolution::{EvolutionInput, EvolutionOutput, LanguageNames};
 use repodna_git::{BlobLimits, GitError, GitRunner, TreeEntry, list_tree, read_blobs};
 use repodna_parser::{FileAnalysis, LanguageRegistry, LanguageSpec, analyze_source};
 
 use crate::history::GitStage;
+
+#[path = "timeline_dependencies.rs"]
+mod timeline_dependencies;
+use timeline_dependencies::{ManifestCache, ManifestObservation};
 
 /// Source files read per historical snapshot (in path order).
 const HISTORICAL_MAX_FILES: usize = 5_000;
@@ -50,7 +55,7 @@ pub struct TimelineInput<'a> {
     pub modules: &'a [(String, Vec<String>)],
     /// Paths in the current tree.
     pub current_files: &'a HashSet<&'a str>,
-    /// The current dependency section.
+    /// The current working-tree dependency section. Historical comparisons use committed trees instead.
     pub current_dependencies: &'a DependencyReport,
     /// Configuration.
     pub config: &'a Config,
@@ -69,22 +74,6 @@ pub struct TimelineStage {
     pub recent: Option<RecentChanges>,
     /// Problems that did not stop the stage.
     pub notes: Vec<String>,
-}
-
-fn declarations(report: &DependencyReport) -> Vec<Declaration> {
-    report
-        .dependencies
-        .iter()
-        .filter(|dependency| !dependency.internal)
-        .flat_map(|dependency| {
-            dependency.manifests.iter().map(|manifest| Declaration {
-                ecosystem: dependency.ecosystem.clone(),
-                manifest: manifest.clone(),
-                name: dependency.name.clone(),
-                requirement: dependency.requirement.clone(),
-            })
-        })
-        .collect()
 }
 
 /// A first-party source file selected at a historical revision.
@@ -300,7 +289,7 @@ pub fn run_timeline(
         stage,
         modules,
         current_files,
-        current_dependencies,
+        current_dependencies: _,
         config,
         registry,
         historical_architecture: with_architecture,
@@ -313,6 +302,21 @@ pub fn run_timeline(
     );
     let mut snapshots: Vec<Snapshot> = Vec::with_capacity(plans.len());
     let mut analyses = SnapshotAnalyses::new();
+    let mut manifests = ManifestCache::default();
+    let recent_revisions = stage.history.commits.first().and_then(|latest| {
+        let window_start =
+            latest.timestamp - i64::from(config.thresholds.recent_days) * SECONDS_PER_DAY;
+        stage
+            .history
+            .commits
+            .iter()
+            .find(|commit| commit.timestamp <= window_start)
+            .map(|base| (base.hash.as_str(), latest.hash.as_str()))
+    });
+    let mut compared: (
+        Option<Arc<ManifestObservation>>,
+        Option<Arc<ManifestObservation>>,
+    ) = (None, None);
     let pool = with_architecture
         .then(|| {
             rayon::ThreadPoolBuilder::new()
@@ -325,6 +329,30 @@ pub fn run_timeline(
         match list_tree(git, root, &plan.revision, cancel) {
             Ok(entries) => {
                 let mut snapshot = build_snapshot(plan, &entries, registry);
+                match manifests.observe(git, root, &plan.revision, &entries, cancel) {
+                    Ok(evidence) => {
+                        snapshot.dependencies = evidence.direct_count();
+                        if let Some(description) = evidence.notes() {
+                            notes.push(format!(
+                                "Dependency count at snapshot {} is unavailable: {description}",
+                                plan.label
+                            ));
+                        }
+                        if let Some((before, after)) = recent_revisions {
+                            if plan.revision == before {
+                                compared.0 = Some(Arc::clone(&evidence));
+                            }
+                            if plan.revision == after {
+                                compared.1 = Some(evidence);
+                            }
+                        }
+                    }
+                    Err(GitError::Cancelled) => return Err(GitError::Cancelled),
+                    Err(error) => notes.push(format!(
+                        "Manifests at snapshot {} could not be read: {error}",
+                        plan.label
+                    )),
+                }
                 if with_architecture {
                     match historical_architecture(
                         git,
@@ -370,47 +398,28 @@ pub fn run_timeline(
     });
 
     let mut recent = recent_changes(&stage.history, config.thresholds.recent_days, current_files);
-    if let (Some(recent), Some(latest)) = (recent.as_mut(), stage.history.commits.first()) {
-        let window_start =
-            latest.timestamp - i64::from(config.thresholds.recent_days) * SECONDS_PER_DAY;
-        let base = stage
-            .history
-            .commits
-            .iter()
-            .find(|commit| commit.timestamp <= window_start);
-        if let Some(base) = base {
-            let manifests: Vec<String> = current_dependencies
-                .manifests
-                .iter()
-                .filter(|m| m.kind == ManifestKind::Manifest)
-                .map(|m| m.path.clone())
-                .collect();
-            match read_blobs(
-                git,
-                root,
-                &base.hash,
-                &manifests,
-                BlobLimits::default(),
-                cancel,
-            ) {
-                Ok(blobs) => {
-                    let texts: BTreeMap<String, String> = blobs
-                        .into_iter()
-                        .map(|(path, bytes)| (path, String::from_utf8_lossy(&bytes).into_owned()))
-                        .collect();
-                    let files: Vec<DependencyFile<'_>> = texts
-                        .iter()
-                        .map(|(path, content)| DependencyFile { path, content })
-                        .collect();
-                    let before = analyze(&files);
-                    recent.dependency_changes = diff_dependencies(
-                        &declarations(&before.report),
-                        &declarations(current_dependencies),
-                    );
-                }
-                Err(GitError::Cancelled) => return Err(GitError::Cancelled),
-                Err(error) => notes.push(format!("Earlier manifests could not be read: {error}")),
+    if let (Some(recent), Some((before, after))) = (recent.as_mut(), recent_revisions) {
+        let mut observe = |revision, sampled: Option<Arc<ManifestObservation>>| {
+            if let Some(sampled) = sampled {
+                return Ok(sampled);
             }
+            let entries = list_tree(git, root, revision, cancel)?;
+            manifests.observe(git, root, revision, &entries, cancel)
+        };
+        match observe(before, compared.0)
+            .and_then(|base| observe(after, compared.1).map(|head| (base, head)))
+        {
+            Ok((base, head)) => {
+                if let Some(changes) = timeline_dependencies::compare(&base, &head) {
+                    recent.dependency_changes = changes;
+                } else {
+                    notes.push("Recent dependency changes are unavailable: at least one committed manifest inventory is incomplete.".to_owned());
+                }
+            }
+            Err(GitError::Cancelled) => return Err(GitError::Cancelled),
+            Err(error) => notes.push(format!(
+                "Committed manifests could not be compared: {error}"
+            )),
         }
     }
     Ok(TimelineStage {
@@ -426,7 +435,7 @@ mod tests {
     use crate::history::run_git_stage;
     use repodna_core::time::Timestamp;
     use repodna_testkit::{GitRepo, git_available};
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn builds_snapshots_and_recent_dependency_changes() {
@@ -492,6 +501,8 @@ mod tests {
         assert_eq!(report.snapshots.len(), 2);
         assert_eq!(report.snapshots[0].files, 2);
         assert_eq!(report.snapshots[1].files, 3);
+        assert_eq!(report.snapshots[0].dependencies, Some(1));
+        assert_eq!(report.snapshots[1].dependencies, Some(2));
         assert_eq!(report.module_ages.len(), 1);
         let recent = timeline.recent.unwrap();
         assert_eq!(recent.commits, 1);
@@ -509,6 +520,138 @@ mod tests {
         );
         assert!(timeline.notes.is_empty());
         assert!(report.snapshots.iter().all(|s| s.architecture.is_none()));
+    }
+
+    fn recent_fixture(repo: &GitRepo, current_paths: &[&str]) -> TimelineStage {
+        let git = GitRunner::detect().unwrap();
+        let cancel = CancellationToken::new();
+        let paths = current_paths.iter().map(|p| (*p).to_owned()).collect();
+        let current_files = current_paths.iter().copied().collect();
+        let config = Config::default();
+        let stage = run_git_stage(
+            &git,
+            repo.path(),
+            &paths,
+            &config,
+            Timestamp::from_ymd(2025, 2, 1).unwrap(),
+            &cancel,
+        )
+        .unwrap();
+        run_timeline(
+            &TimelineInput {
+                git: &git,
+                root: repo.path(),
+                stage: &stage,
+                modules: &[],
+                current_files: &current_files,
+                current_dependencies: &DependencyReport::default(),
+                config: &config,
+                registry: LanguageRegistry::builtin(),
+                historical_architecture: false,
+            },
+            &cancel,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn compares_exact_committed_workspace_declarations_and_removed_manifest() {
+        if !git_available() {
+            return;
+        }
+        let repo = GitRepo::new();
+        repo.write(
+            "a/package.json",
+            r#"{"name":"workspace-a","dependencies":{"same":"1"}}"#,
+        );
+        repo.write(
+            "b/package.json",
+            r#"{"name":"workspace-b","dependencies":{"same":"2"}}"#,
+        );
+        repo.write(
+            "old/package.json",
+            r#"{"name":"gone","dependencies":{"removed-dep":"4"}}"#,
+        );
+        repo.write(
+            "legacy/Cargo.toml",
+            "[package]\nname='moved'\nversion='0.1.0'\n[dependencies]\nregex='1'\n",
+        );
+        repo.commit("initial", "Ana", "ana@example.test", "2023-01-01T10:00:00Z");
+        repo.write(
+            "b/package.json",
+            r#"{"name":"workspace-b","dependencies":{"same":"3"}}"#,
+        );
+        repo.remove("old/package.json");
+        repo.rename("legacy/Cargo.toml", "new tree/Cargo.toml");
+        repo.commit(
+            "move, remove and update later workspace",
+            "Ana",
+            "ana@example.test",
+            "2025-01-01T10:00:00Z",
+        );
+        // Uncommitted changes cannot contaminate revision evidence.
+        repo.write(
+            "b/package.json",
+            r#"{"name":"workspace-b","dependencies":{"same":"9000"}}"#,
+        );
+        let report = recent_fixture(
+            &repo,
+            &["a/package.json", "b/package.json", "new tree/Cargo.toml"],
+        );
+        assert!(report.notes.is_empty(), "{:?}", report.notes);
+        assert_eq!(
+            report
+                .evolution
+                .report
+                .snapshots
+                .iter()
+                .map(|s| s.dependencies)
+                .collect::<Vec<_>>(),
+            vec![Some(3), Some(2)]
+        );
+        let changes = report.recent.unwrap().dependency_changes;
+        assert_eq!(changes.len(), 2);
+        assert_eq!(
+            (
+                changes[0].manifest.as_str(),
+                changes[0].from.as_deref(),
+                changes[0].to.as_deref()
+            ),
+            ("b/package.json", Some("2"), Some("3"))
+        );
+        assert_eq!(
+            (
+                changes[1].manifest.as_str(),
+                changes[1].from.as_deref(),
+                changes[1].to.as_deref()
+            ),
+            ("old/package.json", Some("4"), None)
+        );
+    }
+
+    #[test]
+    fn malformed_historical_manifest_never_generates_dependency_removals() {
+        if !git_available() {
+            return;
+        }
+        let repo = GitRepo::new();
+        repo.write(
+            "package.json",
+            r#"{"name":"valid","dependencies":{"same":"1"}}"#,
+        );
+        repo.commit("valid", "Ana", "ana@example.test", "2023-01-01T10:00:00Z");
+        repo.write("package.json", "{invalid");
+        repo.commit(
+            "broken manifest",
+            "Ana",
+            "ana@example.test",
+            "2025-01-01T10:00:00Z",
+        );
+        let report = recent_fixture(&repo, &["package.json"]);
+        assert_eq!(report.evolution.report.snapshots[0].dependencies, Some(1));
+        assert_eq!(report.evolution.report.snapshots[1].dependencies, None);
+        assert!(report.recent.unwrap().dependency_changes.is_empty());
+        assert!(report.notes.iter().any(|n| n.contains("incomplete")));
     }
 
     #[test]

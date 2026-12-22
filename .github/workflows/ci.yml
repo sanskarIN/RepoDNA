@@ -169,6 +169,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Windows'
+        with:
+          node-version: 22
+      - name: Test Windows ZIP extraction
+        if: runner.os == 'Windows'
+        shell: bash
+        run: node --test packaging/action/test/zip-member.test.mjs
       # This repository's action.yml, with the latest published release.
       - id: repodna
         uses: ./

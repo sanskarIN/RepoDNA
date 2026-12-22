@@ -55,10 +55,10 @@ pub fn plan_snapshots(
     max: usize,
 ) -> Vec<SnapshotPlan> {
     let oldest_first: Vec<&ParsedCommit> = history.commits.iter().rev().collect();
-    let (Some(first), Some(last)) = (oldest_first.first(), oldest_first.last()) else {
+    if oldest_first.is_empty() {
         return Vec::new();
-    };
-    let max = max.max(2);
+    }
+    let max = max.max(2).min(oldest_first.len().max(2));
     let index_of: HashMap<&str, usize> = oldest_first
         .iter()
         .enumerate()
@@ -100,18 +100,26 @@ pub fn plan_snapshots(
 
     // Commits at evenly spaced dates fill the remaining slots.
     let sample_slots = max.saturating_sub(2 + release_slots.min(known_releases.len()));
-    let (start, end) = (first.timestamp, last.timestamp);
-    for step in 1..=sample_slots {
-        let target = start + (end - start) * step as i64 / (sample_slots as i64 + 1);
-        let index = oldest_first.partition_point(|commit| commit.timestamp <= target);
-        if index == 0 {
-            continue;
+    if sample_slots != 0 {
+        // Git ancestry order need not match author/committer timestamps. Keep
+        // first/current in history order, but search evenly spaced dates in a
+        // separate stable time index; equal timestamps select the later sample.
+        let mut by_time: Vec<_> = oldest_first
+            .iter()
+            .enumerate()
+            .map(|(index, commit)| (commit.timestamp, index))
+            .collect();
+        by_time.sort_unstable();
+        let start = i128::from(by_time[0].0);
+        let end = i128::from(by_time[by_time.len() - 1].0);
+        let span = i64::try_from(end - start).unwrap_or(i64::MAX);
+        for step in 1..=sample_slots {
+            let target = start + (end - start) * step as i128 / (sample_slots as i128 + 1);
+            let idx = by_time.partition_point(|(time, _)| i128::from(*time) <= target);
+            let (time, index) = by_time[idx - 1];
+            let label = sample_label(Timestamp::from_unix(time), span);
+            plans.push(plan(index, label, SnapshotKind::Sample));
         }
-        let label = sample_label(
-            Timestamp::from_unix(oldest_first[index - 1].timestamp),
-            end - start,
-        );
-        plans.push(plan(index - 1, label, SnapshotKind::Sample));
     }
 
     // One snapshot per revision, keeping the most meaningful reason.
@@ -312,6 +320,30 @@ mod tests {
                 6
             )
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn sample_lookup_handles_nonmonotonic_commit_timestamps() {
+        let mut history = history(vec![
+            commit("first", "2024-01-01", "ana", &["~src/lib.rs"]),
+            commit("low", "2024-01-10", "ana", &["~src/lib.rs"]),
+            commit("mid", "2024-04-01", "ana", &["~src/lib.rs"]),
+            commit("now", "2024-06-01", "ana", &["~src/lib.rs"]),
+        ]);
+        history.commits.swap(1, 2);
+        let plans = plan_snapshots(&history, &[], 3);
+        assert_eq!(
+            plans
+                .iter()
+                .map(|p| p.revision.as_str())
+                .collect::<Vec<_>>(),
+            vec!["first", "low", "now"]
+        );
+        assert!(
+            plans
+                .windows(2)
+                .all(|x| x[0].commit_index < x[1].commit_index)
         );
     }
 
