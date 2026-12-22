@@ -127,53 +127,71 @@ pub struct Declaration {
     pub requirement: Option<String>,
 }
 
+type DeclarationKey<'a> = (&'a str, &'a str, String);
+type Requirements<'a> = BTreeSet<Option<&'a str>>;
+
+fn declaration_index(
+    rows: &[Declaration],
+) -> BTreeMap<DeclarationKey<'_>, (&str, Requirements<'_>)> {
+    let mut index = BTreeMap::<_, (&str, Requirements<'_>)>::new();
+    for row in rows {
+        let key = (
+            row.ecosystem.as_str(),
+            row.manifest.as_str(),
+            row.name.to_ascii_lowercase(),
+        );
+        let (name, requirements) = index.entry(key).or_insert((&row.name, BTreeSet::new()));
+        // Display spelling must not depend on parser enumeration order.
+        *name = (*name).min(row.name.as_str());
+        requirements.insert(row.requirement.as_deref());
+    }
+    index
+}
+
+fn display_requirement(set: &Requirements<'_>) -> Option<String> {
+    if set.len() == 1 {
+        return set.first().and_then(|v| v.map(str::to_owned));
+    }
+    // Several declaration scopes may refer to the same package in one file.
+    // Render their literals explicitly instead of implying one resolved version.
+    Some(format!(
+        "declared requirements: {}",
+        set.iter()
+            .map(|x| x.map_or_else(|| "(unspecified)".to_owned(), |v| format!("{v:?}")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
 /// Compares dependency declarations of two revisions.
 pub fn diff_dependencies(before: &[Declaration], after: &[Declaration]) -> Vec<DependencyChange> {
-    let key = |d: &Declaration| {
-        (
-            d.ecosystem.clone(),
-            d.manifest.clone(),
-            d.name.to_ascii_lowercase(),
-        )
-    };
-    let before: BTreeMap<_, &Declaration> = before.iter().map(|d| (key(d), d)).collect();
-    let after: BTreeMap<_, &Declaration> = after.iter().map(|d| (key(d), d)).collect();
+    let before = declaration_index(before);
+    let after = declaration_index(after);
+    let keys: BTreeSet<_> = before.keys().chain(after.keys()).collect();
     let mut changes = Vec::new();
-    for (k, new) in &after {
-        let change = match before.get(k) {
-            None => Some((ChangeKind::Added, None)),
-            Some(old) if old.requirement != new.requirement => {
-                Some((ChangeKind::Changed, old.requirement.clone()))
-            }
-            Some(_) => None,
+    for key @ (ecosystem, manifest, _) in keys {
+        let old = before.get(key);
+        let new = after.get(key);
+        let (change, name) = match (old, new) {
+            (Some((_, a)), Some((name, b))) if a != b => (ChangeKind::Changed, *name),
+            (Some((name, _)), None) => (ChangeKind::Removed, *name),
+            (None, Some((name, _))) => (ChangeKind::Added, *name),
+            _ => continue,
         };
-        if let Some((kind, from)) = change {
-            changes.push(DependencyChange {
-                ecosystem: new.ecosystem.clone(),
-                name: new.name.clone(),
-                change: kind,
-                from,
-                to: new.requirement.clone(),
-                manifest: new.manifest.clone(),
-            });
-        }
-    }
-    for (k, old) in &before {
-        if !after.contains_key(k) {
-            changes.push(DependencyChange {
-                ecosystem: old.ecosystem.clone(),
-                name: old.name.clone(),
-                change: ChangeKind::Removed,
-                from: old.requirement.clone(),
-                to: None,
-                manifest: old.manifest.clone(),
-            });
-        }
+        changes.push(DependencyChange {
+            ecosystem: (*ecosystem).to_owned(),
+            name: name.to_owned(),
+            change,
+            from: old.and_then(|(_, requirements)| display_requirement(requirements)),
+            to: new.and_then(|(_, requirements)| display_requirement(requirements)),
+            manifest: (*manifest).to_owned(),
+        });
     }
     changes.sort_by(|a, b| {
         a.manifest
             .cmp(&b.manifest)
             .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.ecosystem.cmp(&b.ecosystem))
     });
     changes.truncate(MAX_DEPENDENCY_CHANGES);
     changes
@@ -183,6 +201,29 @@ pub fn diff_dependencies(before: &[Declaration], after: &[Declaration]) -> Vec<D
 mod tests {
     use super::*;
     use crate::testutil::{commit, history};
+
+    #[test]
+    fn a_manifest_with_multiple_requirements_is_order_invariant() {
+        let declaration = |value: &str| Declaration {
+            ecosystem: "cargo".into(),
+            manifest: "Cargo.toml".into(),
+            name: "serde".into(),
+            requirement: Some(value.into()),
+        };
+        let before = [declaration("1.0"), declaration("2.0")];
+        let permuted = [declaration("2.0"), declaration("1.0")];
+        assert!(diff_dependencies(&before, &permuted).is_empty());
+        let changes = diff_dependencies(&before, &[declaration("2.0"), declaration("3.0")]);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            changes[0].from.as_deref(),
+            Some("declared requirements: \"1.0\", \"2.0\"")
+        );
+        assert_eq!(
+            changes[0].to.as_deref(),
+            Some("declared requirements: \"2.0\", \"3.0\"")
+        );
+    }
 
     #[test]
     fn summarizes_the_recent_window() {

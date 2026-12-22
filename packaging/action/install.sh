@@ -80,10 +80,21 @@ if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
 fi
 
 case "$archive" in
-  *.zip) unzip -q "$work/$archive" -d "$work" ;;
-  *) tar -xzf "$work/$archive" -C "$work" ;;
+  *.zip)
+    # Git Bash may not have unzip on Windows runners. Windows PowerShell
+    # validates and streams only the exact expected member;
+    # no extractor is allowed to create paths or links from the ZIP itself.
+    if ! bash "$(dirname "$0")/read-zip-member.sh" \
+      "$work/$archive" "$name/$binary" > "$work/$binary" ||
+      [ ! -s "$work/$binary" ]; then
+      echo "::error title=RepoDNA::Could not extract $name/$binary from the verified ZIP." >&2
+      exit 1
+    fi
+    source="$work/$binary"
+    ;;
+  *) tar -xzf "$work/$archive" -C "$work"; source="$work/$name/$binary" ;;
 esac
 mkdir -p "$dir"
-cp "$work/$name/$binary" "$dir/$binary"
+cp "$source" "$dir/$binary"
 chmod +x "$dir/$binary"
 "$dir/$binary" --version

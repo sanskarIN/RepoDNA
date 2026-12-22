@@ -35,6 +35,24 @@ pub struct DeclaredEntrypoint {
     pub kind: EntrypointKind,
 }
 
+/// A declaration attributed to its exact source manifest before package summaries
+/// merge multiple workspace members or declaration scopes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestDeclaration {
+    /// Repository-relative manifest supplying the declaration.
+    pub manifest: String,
+    /// Provider ecosystem identifier.
+    pub ecosystem: String,
+    /// Declared package name.
+    pub name: String,
+    /// Literal requirement, including a scoped Cargo workspace inheritance where available.
+    pub requirement: Option<String>,
+    /// Dependency source kind after workspace resolution.
+    pub source: String,
+    /// Internal or path dependency according to the same rules as the summary.
+    pub internal: bool,
+}
+
 /// Everything learned from manifests and lockfiles.
 #[derive(Debug, Clone, Default)]
 pub struct DependencyAnalysis {
@@ -159,6 +177,23 @@ fn inherited_dependency<'a>(
 
 /// Analyzes manifests and lockfiles.
 pub fn analyze(files: &[DependencyFile<'_>]) -> DependencyAnalysis {
+    analyze_inner(files, None)
+}
+
+/// Returns the normal dependency analysis and unmerged declarations. Only callers
+/// requiring source-level evidence pay for the additional projection.
+pub fn analyze_with_declarations(
+    files: &[DependencyFile<'_>],
+) -> (DependencyAnalysis, Vec<ManifestDeclaration>) {
+    let mut declarations = Vec::new();
+    let analysis = analyze_inner(files, Some(&mut declarations));
+    (analysis, declarations)
+}
+
+fn analyze_inner(
+    files: &[DependencyFile<'_>],
+    mut declarations: Option<&mut Vec<ManifestDeclaration>>,
+) -> DependencyAnalysis {
     let providers = builtin_providers();
     let mut analysis = DependencyAnalysis::default();
     let mut parsed: Vec<Parsed<'_>> = Vec::new();
@@ -269,6 +304,16 @@ pub fn analyze(files: &[DependencyFile<'_>]) -> DependencyAnalysis {
             };
             let internal = matches!(dependency.source.as_str(), "workspace" | "path")
                 || declared.contains_key(&key);
+            if let Some(evidence) = declarations.as_deref_mut() {
+                evidence.push(ManifestDeclaration {
+                    manifest: item.path.to_owned(),
+                    ecosystem: item.ecosystem.to_owned(),
+                    name: dependency.name.clone(),
+                    requirement: dependency.requirement.clone(),
+                    source: dependency.source.clone(),
+                    internal,
+                });
+            }
             let record = records.entry(key).or_insert_with(|| DependencyRecord {
                 name: dependency.name.clone(),
                 ecosystem: item.ecosystem.to_owned(),
@@ -576,6 +621,33 @@ mod tests {
 
     fn file<'a>(path: &'a str, content: &'a str) -> DependencyFile<'a> {
         DependencyFile { path, content }
+    }
+
+    #[test]
+    fn declaration_evidence_keeps_requirements_with_their_manifests() {
+        let files = [
+            DependencyFile {
+                path: "a/package.json",
+                content: r#"{"name":"a","dependencies":{"shared":"1.2"}}"#,
+            },
+            DependencyFile {
+                path: "b/package.json",
+                content: r#"{"name":"b","dependencies":{"shared":"2.5"}}"#,
+            },
+        ];
+        let (projected, declarations) = analyze_with_declarations(&files);
+        assert_eq!(projected.report, analyze(&files).report);
+        assert_eq!(projected.report.direct_count, 1);
+        assert_eq!(
+            declarations
+                .iter()
+                .map(|d| (d.manifest.as_str(), d.requirement.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("a/package.json", Some("1.2")),
+                ("b/package.json", Some("2.5"))
+            ]
+        );
     }
 
     #[test]
