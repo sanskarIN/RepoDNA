@@ -198,6 +198,8 @@ pub enum Command {
     Report(ReportCmd),
     /// Show the inferred architecture.
     Architecture(ViewCmd),
+    /// Trace potential regressions from changed files through static dependency evidence.
+    Impact(ImpactCmd),
     /// Show declared dependencies and dependency signals.
     Dependencies(ViewCmd),
     /// Show Git history and contributor activity.
@@ -420,6 +422,37 @@ pub struct ViewCmd {
     #[arg(long, value_enum, default_value_t = PrivacyArg::Local)]
     pub privacy: PrivacyArg,
     /// How the analysis runs.
+    #[command(flatten)]
+    pub analysis: AnalysisArgs,
+}
+
+/// Inputs for snapshot-bound change impact.
+#[derive(Debug, Args)]
+pub struct ImpactCmd {
+    /// Repository, stored scan, or artifact; Git mode requires a local worktree root.
+    #[arg(default_value = ".", help = TARGET_HELP)]
+    pub target: String,
+    /// Repository-relative changed file, repeatable.
+    #[arg(
+        long,
+        value_name = "PATH",
+        required_unless_present = "git_base",
+        conflicts_with = "git_base"
+    )]
+    pub changed: Vec<String>,
+    /// Select changed paths from this commit to the clean local HEAD (not uncommitted changes).
+    #[arg(long, value_name = "REVISION", conflicts_with = "changed")]
+    pub git_base: Option<String>,
+    /// Maximum reverse dependency hops (0–64).
+    #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(0..=64))]
+    pub max_depth: u32,
+    /// Maximum output dependents and cycle summaries per graph (1–4096).
+    #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u32).range(1..=4096))]
+    pub max_results: u32,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = ViewFormat::Text)]
+    pub format: ViewFormat,
+    /// Options for analyzing an input rather than reading a stored snapshot.
     #[command(flatten)]
     pub analysis: AnalysisArgs,
 }

@@ -6,6 +6,7 @@ pub mod compare;
 pub mod diagnostics;
 pub mod doctor;
 pub mod explain;
+pub mod impact;
 pub mod manage;
 pub mod plugins;
 pub mod remote_refs;

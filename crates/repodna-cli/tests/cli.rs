@@ -922,3 +922,114 @@ fn published_schemas_are_current() {
         );
     }
 }
+
+#[test]
+fn impact_uses_real_static_edges_from_directory_and_portable_artifact() {
+    let env = Env::new();
+    let dir = env.work("impact source");
+    write_tree(
+        &dir,
+        &[
+            ("src/base.ts", "export const base = 1;\n"),
+            (
+                "src/middle.ts",
+                "import { base } from './base';\nexport const mid = base;\n",
+            ),
+            (
+                "tests/use.test.ts",
+                "import { mid } from '../src/middle';\nconsole.log(mid);\n",
+            ),
+        ],
+    );
+    let target = dir.to_str().expect("UTF-8 test path");
+    let args = [
+        "impact",
+        target,
+        "--changed",
+        "src\\base.ts",
+        "--changed",
+        "missing.ts",
+        "--format",
+        "json",
+        "--no-store",
+    ];
+    let first = env.run(&args);
+    assert_eq!(code(&first), 0, "{}", stderr(&first));
+    let got: serde_json::Value = serde_json::from_slice(&first.stdout).expect("change report");
+    assert_eq!(got["schemaVersion"], 1);
+    assert_eq!(got["changeSource"]["kind"], "explicit");
+    assert_eq!(got["changes"][0]["observation"], "unobserved");
+    assert_eq!(got["files"]["matched"], 2);
+    assert_eq!(
+        got["files"]["dependents"][1]["witness"][1]["to"],
+        "src/base.ts"
+    );
+    let artifact = env.work("impact artifact.json");
+    let scan = env.run(&["analyze", target, "--format", "json", "--no-store"]);
+    assert_eq!(code(&scan), 0, "{}", stderr(&scan));
+    std::fs::write(&artifact, &scan.stdout).expect("write portable artifact");
+    let second = env.run(&[
+        "impact",
+        artifact.to_str().expect("UTF-8"),
+        "--changed",
+        "src/base.ts",
+        "--changed",
+        "missing.ts",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(code(&second), 0, "{}", stderr(&second));
+    assert_eq!(first.stdout, second.stdout);
+}
+
+#[test]
+fn impact_git_mode_checks_clean_exact_head_and_handles_removed_paths() {
+    if !git_available() {
+        return;
+    }
+    let env = Env::new();
+    let git = GitRepo::new();
+    git.write("src/base.ts", "export const base = 1;\n");
+    git.write("src/obsolete.ts", "export const gone = 1;\n");
+    git.write(
+        "src/use.ts",
+        "import { base } from './base';\nconsole.log(base);\n",
+    );
+    git.commit(
+        "initial",
+        "Ada",
+        "ada@example.invalid",
+        "2024-01-01T00:00:00Z",
+    );
+    git.write("src/base.ts", "export const base = 2;\n");
+    std::fs::remove_file(git.path().join("src/obsolete.ts")).expect("remove source");
+    git.commit(
+        "edited",
+        "Ada",
+        "ada@example.invalid",
+        "2024-01-02T00:00:00Z",
+    );
+    let target = git.path().to_str().expect("UTF-8 test path");
+    let args = [
+        "impact",
+        target,
+        "--git-base",
+        "HEAD^",
+        "--format",
+        "json",
+        "--no-store",
+    ];
+    let out = env.run(&args);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("impact diff JSON");
+    assert_eq!(doc["changeSource"]["kind"], "git");
+    assert_eq!(doc["changeSource"]["headCommit"], doc["revision"]);
+    assert_eq!(doc["changes"][1]["path"], "src/obsolete.ts");
+    assert_eq!(doc["changes"][1]["observation"], "unobserved");
+    assert_eq!(doc["files"]["dependents"][0]["id"], "src/use.ts");
+    git.write("src/base.ts", "unsaved Git change\n");
+    let dirty = env.run(&args);
+    assert_eq!(code(&dirty), 3);
+    assert!(stderr(&dirty).contains("clean worktree"));
+    assert!(dirty.stdout.is_empty());
+}
