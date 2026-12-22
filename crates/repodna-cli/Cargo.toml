@@ -18,6 +18,7 @@ path = "src/main.rs"
 repodna-core.workspace = true
 repodna-git.workspace = true
 repodna-parser.workspace = true
+repodna-architecture.workspace = true
 repodna-engine.workspace = true
 repodna-store.workspace = true
 repodna-report.workspace = true

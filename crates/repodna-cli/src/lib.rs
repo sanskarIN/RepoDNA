@@ -31,6 +31,7 @@ fn dispatch(ctx: &Ctx, command: &Command) -> Result<(), AppError> {
         Command::RemoteRefs(cmd) => remote_refs::run(ctx, cmd),
         Command::Report(cmd) => report::run_report(ctx, cmd),
         Command::Architecture(cmd) => views::run_view(ctx, cmd, View::Architecture),
+        Command::Impact(cmd) => commands::impact::run(ctx, cmd),
         Command::Dependencies(cmd) => views::run_view(ctx, cmd, View::Dependencies),
         Command::History(cmd) => views::run_view(ctx, cmd, View::History),
         Command::Hotspots(cmd) => views::run_view(ctx, cmd, View::Hotspots),
