@@ -970,6 +970,7 @@ dependencies = [
  "repodna-core",
  "repodna-dependencies",
  "repodna-parser",
+ "serde",
 ]
 
 [[package]]
@@ -982,6 +983,7 @@ dependencies = [
  "mimalloc",
  "repodna-ai",
  "repodna-app",
+ "repodna-architecture",
  "repodna-core",
  "repodna-engine",
  "repodna-git",
