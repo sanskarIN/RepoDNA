@@ -26,7 +26,19 @@ try {
   $inputStream = $entry.Open()
   try {
     $outputStream = [Console]::OpenStandardOutput()
-    $inputStream.CopyTo($outputStream, 65536)
+    $buffer = [byte[]]::new(65536)
+    [long]$observed = 0
+    [long]$expected = $entry.Length
+    while (($count = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+      if ($count -gt ($expected - $observed) -or $count -gt (128MB - $observed)) {
+        throw 'ZIP entry exceeded its declared or maximum executable size.'
+      }
+      $outputStream.Write($buffer, 0, $count)
+      $observed += $count
+    }
+    if ($observed -le 0 -or $observed -ne $expected) {
+      throw 'ZIP entry ended before the declared executable size.'
+    }
     $outputStream.Flush()
   } finally {
     $inputStream.Dispose()
