@@ -12,6 +12,7 @@ pub mod analysis;
 pub mod entrypoints;
 pub mod findings;
 pub mod graph;
+pub mod impact;
 pub mod interactions;
 pub mod modules;
 pub mod resolve;
