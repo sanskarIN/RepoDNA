@@ -1,4 +1,5 @@
 import artifactSchema from "../../../schemas/repodna-artifact.schema.json";
+import { optionalEvidenceCoverage, type OptionalEvidenceCoverage } from "./optionalEvidenceCoverage";
 import {
   compileShape,
   validateShapeAsync,
@@ -32,6 +33,8 @@ export interface ArtifactIntegrityReport extends ShapeReport {
   /** The input claims this version; null when no readable version was supplied. */
   artifactVersion: string | null;
   checkedAgainst: string;
+  /** Known optional evidence outside this bundled schema's coverage. */
+  optionalEvidenceCoverage: OptionalEvidenceCoverage;
   consistency: ConsistencyReport | null;
   compatibility: "same-version" | "different-minor" | "different-major" | "unknown";
 }
@@ -65,12 +68,15 @@ export async function inspectArtifact(
     ...report,
     artifactVersion,
     checkedAgainst: INTEGRITY_SCHEMA_VERSION,
+    optionalEvidenceCoverage: optionalEvidenceCoverage(value, artifactSchema),
     consistency: null,
     compatibility: compatibility(artifactVersion),
   };
   // A shape match on a different/unknown version is not proof of conformance
   // to that version's schema. Preserve the concrete issues but qualify status.
-  if (result.compatibility !== "same-version" && result.status === "valid")
+  if (result.status === "valid" &&
+      (result.compatibility !== "same-version" || result.optionalEvidenceCoverage.uncovered.length > 0 ||
+       result.optionalEvidenceCoverage.scanLimitReached))
     result.status = "incomplete";
   if (result.status === "valid" && result.complete) {
     result.consistency = await inspectConsistency(value as ConsistencyArtifact, {

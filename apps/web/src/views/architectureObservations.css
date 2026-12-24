@@ -1,0 +1,6 @@
+.architecture-observation-view input[type="file"] { max-inline-size: 100%; }
+.architecture-observation-list { display: grid; gap: .5rem; padding-inline-start: 1.5rem; }
+.architecture-observation-list p { margin-block: .15rem; }
+.architecture-observation-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: .65rem; }
+.architecture-observation-metrics dd { margin-inline-start: 0; font-weight: 650; }
+.architecture-observation-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }

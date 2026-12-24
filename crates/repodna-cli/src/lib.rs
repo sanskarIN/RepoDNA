@@ -28,9 +28,10 @@ use crate::term::Style;
 fn dispatch(ctx: &Ctx, command: &Command) -> Result<(), AppError> {
     match command {
         Command::Analyze(cmd) => analyze::run(ctx, cmd),
+        Command::LocalSession { directory } => analyze::run_local_session(ctx, directory),
         Command::RemoteRefs(cmd) => remote_refs::run(ctx, cmd),
         Command::Report(cmd) => report::run_report(ctx, cmd),
-        Command::Architecture(cmd) => views::run_view(ctx, cmd, View::Architecture),
+        Command::Architecture(cmd) => views::run_architecture(ctx, cmd),
         Command::Impact(cmd) => commands::impact::run(ctx, cmd),
         Command::Dependencies(cmd) => views::run_view(ctx, cmd, View::Dependencies),
         Command::History(cmd) => views::run_view(ctx, cmd, View::History),
@@ -116,6 +117,13 @@ pub fn run() -> ExitCode {
         }
     };
     let err_style = Style::detect(cli.global.color, true);
+    if matches!(&cli.command, Command::LocalSession { .. })
+        && (!std::io::stdin().is_terminal() || !std::io::stdout().is_terminal())
+    {
+        let error = AppError::usage("local-session requires an interactive terminal");
+        report_error(err_style, &error);
+        return exit_code(error.exit_code());
+    }
     let cancel = CancellationToken::new();
     {
         let cancel = cancel.clone();

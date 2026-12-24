@@ -4,16 +4,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use repodna_core::model::SectionStatus;
 use repodna_core::model::architecture::{PackageBoundary, WorkspaceInfo};
+use repodna_core::model::dependencies::GoChecksumEvidence;
 use repodna_core::model::dependencies::{
     AdvisoryStatus, DependencyRecord, DependencyReport, DependencyScope, DuplicateVersions,
-    EcosystemSummary, LockfileRecord, ManifestKind, ManifestRecord, ParseStatus,
+    EcosystemSummary, LockfileRecord, ManifestKind, ManifestRecord, NpmLockProvenance, ParseStatus,
 };
 use repodna_core::model::project::{EnvironmentRequirement, RequirementKind};
 use repodna_core::model::structure::EntrypointKind;
 use repodna_core::paths;
 
 use crate::model::{DeclaredDependency, EcosystemProvider, ParsedLockfile, ParsedManifest};
+use crate::providers::python::{is_pylock_name, observe_pylock};
 use crate::providers::{builtin_providers, find_provider};
+use repodna_core::model::dependencies::PyLockEvidence;
 
 /// A manifest or lockfile to analyze.
 #[derive(Debug, Clone, Copy)]
@@ -47,8 +50,12 @@ pub struct ManifestDeclaration {
     pub name: String,
     /// Literal requirement, including a scoped Cargo workspace inheritance where available.
     pub requirement: Option<String>,
+    /// Declared usage scope, retained independently of version requirements.
+    pub scope: DependencyScope,
     /// Dependency source kind after workspace resolution.
     pub source: String,
+    /// Direct manifest-local locator. Resolved inheritance cannot supply it.
+    pub direct_cargo_path: Option<String>,
     /// Internal or path dependency according to the same rules as the summary.
     pub internal: bool,
 }
@@ -177,7 +184,7 @@ fn inherited_dependency<'a>(
 
 /// Analyzes manifests and lockfiles.
 pub fn analyze(files: &[DependencyFile<'_>]) -> DependencyAnalysis {
-    analyze_inner(files, None)
+    analyze_inner(files, None, None)
 }
 
 /// Returns the normal dependency analysis and unmerged declarations. Only callers
@@ -186,13 +193,28 @@ pub fn analyze_with_declarations(
     files: &[DependencyFile<'_>],
 ) -> (DependencyAnalysis, Vec<ManifestDeclaration>) {
     let mut declarations = Vec::new();
-    let analysis = analyze_inner(files, Some(&mut declarations));
+    let analysis = analyze_inner(files, Some(&mut declarations), None);
     (analysis, declarations)
 }
+
+/// The normal scan and a bounded, transient Cargo direct-path projection.
+pub fn analyze_with_cargo_declarations(
+    files: &[DependencyFile<'_>],
+) -> (DependencyAnalysis, Option<Vec<ManifestDeclaration>>) {
+    let mut declarations = Vec::new();
+    let analysis = analyze_inner(files, None, Some(&mut declarations));
+    (
+        analysis,
+        (declarations.len() <= MAX_CARGO_CAPTURE).then_some(declarations),
+    )
+}
+
+const MAX_CARGO_CAPTURE: usize = 2_048;
 
 fn analyze_inner(
     files: &[DependencyFile<'_>],
     mut declarations: Option<&mut Vec<ManifestDeclaration>>,
+    mut cargo_capture: Option<&mut Vec<ManifestDeclaration>>,
 ) -> DependencyAnalysis {
     let providers = builtin_providers();
     let mut analysis = DependencyAnalysis::default();
@@ -205,7 +227,22 @@ fn analyze_inner(
         let Some((provider, found)) = find_provider(&providers, file.path) else {
             continue;
         };
-        let record = parse_one(provider, found.kind, file, &mut parsed);
+        let mut record = parse_one(provider, found.kind, file, &mut parsed);
+        let python_lock = (record.ecosystem == "pypi"
+            && is_pylock_name(paths::file_name(file.path)))
+        .then(|| match observe_pylock(file.content) {
+            Ok(packages) => {
+                record.entries = packages.len() as u32; // observer bounds rows
+                PyLockEvidence::Observed { packages }
+            }
+            Err(reason) => {
+                record.status = ParseStatus::Failed;
+                record.message = Some(reason.to_owned());
+                PyLockEvidence::Unavailable {
+                    reason: reason.to_owned(),
+                }
+            }
+        });
         if record.status != ParseStatus::Parsed {
             failures += 1;
         }
@@ -216,6 +253,34 @@ fn analyze_inner(
                 packages: record.entries,
                 status: record.status,
                 missing_from_lock: Vec::new(),
+                cargo_provenance: (record.ecosystem == "cargo" && record.status == ParseStatus::Parsed)
+                    .then(|| crate::cargo_lock_edges::observe(file.content)),
+                npm_provenance: (record.ecosystem == "npm"
+                    && matches!(paths::file_name(file.path), "package-lock.json" | "npm-shrinkwrap.json"))
+                .then(|| {
+                    if record.status != ParseStatus::Parsed {
+                        return NpmLockProvenance::Unavailable {
+                            reason: "npm package inventory was not parsed completely".to_owned(),
+                        };
+                    }
+                    match crate::npm_lock_edges::observe_npm_lock_edges(file.content) {
+                        Ok(edges) => NpmLockProvenance::Observed {
+                            edges,
+                            note: "Literal lockfile package relationships only; no manifest, semver, peer, or installed-module resolution.".to_owned(),
+                        },
+                        Err(reason) => NpmLockProvenance::Unavailable { reason: reason.to_owned() },
+                    }
+                }),
+                go_checksums: (record.ecosystem == "go").then(|| {
+                    match crate::providers::go::observe_sums(file.content) {
+                        Ok(records) => GoChecksumEvidence::Observed {
+                            records,
+                            note: "Observed checksum row kinds only; no selected versions, graph, or checksum verification.".into(),
+                        },
+                        Err(reason) => GoChecksumEvidence::Unavailable { reason: reason.to_owned() },
+                    }
+                }),
+                python_lock,
                 message: record.message.clone(),
             });
         }
@@ -246,6 +311,11 @@ fn analyze_inner(
                 tool: tool.clone(),
                 manifest: item.path.to_owned(),
                 members: manifest.workspace_members.clone(),
+                cargo_excludes: if item.ecosystem == "cargo" && tool == "cargo-workspace" {
+                    manifest.cargo_workspace_excludes.clone()
+                } else {
+                    None
+                },
             };
             let replace = analysis
                 .workspace
@@ -295,6 +365,7 @@ fn analyze_inner(
                             .or_else(|| template.requirement.clone()),
                         scope: declared_dependency.scope,
                         source: template.source.clone(),
+                        direct_cargo_path: None,
                     },
                     None => declared_dependency.clone(),
                 };
@@ -304,13 +375,28 @@ fn analyze_inner(
             };
             let internal = matches!(dependency.source.as_str(), "workspace" | "path")
                 || declared.contains_key(&key);
-            if let Some(evidence) = declarations.as_deref_mut() {
+            let observation = if let Some(full) = declarations.as_deref_mut() {
+                Some(full)
+            } else if item.ecosystem == "cargo" && dependency.source == "path" {
+                cargo_capture
+                    .as_deref_mut()
+                    .filter(|rows| rows.len() <= MAX_CARGO_CAPTURE)
+            } else {
+                None
+            };
+            if let Some(evidence) = observation {
                 evidence.push(ManifestDeclaration {
                     manifest: item.path.to_owned(),
                     ecosystem: item.ecosystem.to_owned(),
                     name: dependency.name.clone(),
                     requirement: dependency.requirement.clone(),
+                    scope: dependency.scope,
                     source: dependency.source.clone(),
+                    direct_cargo_path: if declared_dependency.source == "path" {
+                        declared_dependency.direct_cargo_path.clone()
+                    } else {
+                        None
+                    },
                     internal,
                 });
             }
@@ -374,6 +460,11 @@ fn analyze_inner(
         .map(|(index, lock)| (lock.path.clone(), index))
         .collect();
     for item in &parsed {
+        if item.ecosystem == "go"
+            || (item.ecosystem == "pypi" && is_pylock_name(paths::file_name(item.path)))
+        {
+            continue;
+        }
         let Some(lockfile) = &item.lockfile else {
             continue;
         };
@@ -624,6 +715,122 @@ mod tests {
     }
 
     #[test]
+    fn npm_optional_placement_does_not_replace_package_inventory() {
+        use repodna_core::model::dependencies::NpmLockPlacement;
+
+        let lock_v1 = r#"{"lockfileVersion":1,"dependencies":{"x":{"version":"1.0.0"}}}"#;
+        let lock_v3 = r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"x":"private-request"}},"node_modules/x":{"version":"2.0.0","resolved":"https://private.invalid/registry"}}}"#;
+        let malformed_graph = r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"x":false}},"node_modules/x":{"version":"3.0.0"}}}"#;
+        let analysis = analyze(&[
+            file("v1/package-lock.json", lock_v1),
+            file("v3/package-lock.json", lock_v3),
+            file("broken/package-lock.json", malformed_graph),
+            file("yaml/yarn.lock", "# yarn lockfile v1"),
+        ]);
+        let report = &analysis.report;
+        let get = |path: &str| {
+            report
+                .lockfiles
+                .iter()
+                .find(|lock| lock.path == path)
+                .unwrap()
+        };
+        for path in ["v1/package-lock.json", "broken/package-lock.json"] {
+            let lock = get(path);
+            assert_eq!(lock.status, ParseStatus::Parsed);
+            assert_eq!(lock.packages, 1);
+            assert!(matches!(
+                &lock.npm_provenance,
+                Some(NpmLockProvenance::Unavailable { .. })
+            ));
+        }
+        let Some(NpmLockProvenance::Observed { edges, .. }) =
+            &get("v3/package-lock.json").npm_provenance
+        else {
+            panic!("missing literal placement");
+        };
+        assert_eq!(
+            edges[0].placement,
+            NpmLockPlacement::Observed("node_modules/x".to_owned())
+        );
+        assert!(!format!("{edges:?}").contains("private"));
+        assert!(get("yaml/yarn.lock").npm_provenance.is_none());
+    }
+
+    #[test]
+    fn pylock_keeps_conditional_and_unpinned_entries_out_of_resolved_inventory() {
+        assert!(is_pylock_name("pylock.release candidates.toml"));
+        assert!(!is_pylock_name("pylock.docs.old.toml"));
+        assert!(!is_pylock_name("pylock..toml"));
+        let source = r#"
+lock-version = "1.0"
+created-by = "fixture"
+[[packages]]
+name = "Lib_A"
+version = "1.2.0"
+marker = "sys_platform == 'win32'"
+[[packages]]
+name = "lib-a"
+version = "2.2.0"
+marker = "sys_platform != 'win32'"
+[[packages]]
+name = "local-lib"
+[packages.directory]
+path = "../private-location"
+"#;
+        let report = analyze(&[
+            file(
+                "pyproject.toml",
+                "[project]\nname='demo'\nversion='1'\ndependencies=['lib-a']",
+            ),
+            file("pylock.toml", source),
+            file("sub/pylock.docs.toml", "lock-version = '9.0'"),
+        ])
+        .report;
+        let lock = &report.lockfiles[0];
+        let Some(PyLockEvidence::Observed { packages }) = &lock.python_lock else {
+            panic!("expected Python inventory");
+        };
+        assert_eq!(packages.len(), 3);
+        assert!(packages[0].has_unresolved_constraints && packages[1].has_unresolved_constraints);
+        assert_eq!(packages[0].name, packages[1].name);
+        assert_ne!(packages[0].version, packages[1].version);
+        assert_eq!(packages[2].version, None);
+        assert!(lock.missing_from_lock.is_empty());
+        assert!(report.duplicates.is_empty());
+        assert!(matches!(
+            &report.lockfiles[1].python_lock,
+            Some(PyLockEvidence::Unavailable { .. })
+        ));
+        assert!(!format!("{report:?}").contains("private-location"));
+    }
+
+    #[test]
+    fn go_checksum_evidence_does_not_manufacture_selection_or_missing_pins() {
+        let manifest = "module example.org/app\nrequire example.org/a v1.0.0\n";
+        let sums = "example.org/a v1.0.0/go.mod h1:abc=\nexample.org/a v2.0.0 h1:def=\n";
+        let report = analyze(&[
+            file("go.mod", manifest),
+            file("go.sum", sums),
+            file("other/go.sum", "broken"),
+        ])
+        .report;
+        assert_eq!(report.locked_count, 0);
+        assert!(report.dependencies[0].resolved.is_empty());
+        assert!(report.duplicates.is_empty());
+        let lock = &report.lockfiles[0];
+        assert!(lock.missing_from_lock.is_empty());
+        let Some(GoChecksumEvidence::Observed { records, .. }) = &lock.go_checksums else {
+            panic!("missing Go checksum evidence")
+        };
+        assert_eq!(records.len(), 2);
+        assert!(matches!(
+            &report.lockfiles[1].go_checksums,
+            Some(GoChecksumEvidence::Unavailable { .. })
+        ));
+    }
+
+    #[test]
     fn declaration_evidence_keeps_requirements_with_their_manifests() {
         let files = [
             DependencyFile {
@@ -779,6 +986,25 @@ mod tests {
         let dependency = inherited_record(&analysis, "serde");
         assert_eq!(dependency.requirement, None);
         assert_eq!(dependency.source, "inherited");
+    }
+
+    #[test]
+    fn malformed_cargo_lock_withholds_all_lock_evidence() {
+        let manifest =
+            "[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nserde='1'\nregex='1'\n";
+        let lock = "version=4\n[[package]]\nname='serde'\nversion='1.0.1'\n[[package]]\nname='serde'\nversion='1.0.2'\n[[package]]\nname='regex'\n";
+        let report = analyze(&[file("Cargo.toml", manifest), file("Cargo.lock", lock)]).report;
+        let record = &report.lockfiles[0];
+        assert_eq!(record.status, ParseStatus::Failed);
+        assert!(record.message.as_deref().unwrap().contains("record 3"));
+        assert!(record.missing_from_lock.is_empty());
+        assert!(report.duplicates.is_empty());
+        assert!(
+            report
+                .dependencies
+                .iter()
+                .all(|dep| dep.resolved.is_empty())
+        );
     }
 
     #[test]

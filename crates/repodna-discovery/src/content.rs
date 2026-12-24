@@ -1,9 +1,10 @@
 //! Reading file contents safely.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
 
+use repodna_core::cancel::{CancellationToken, Cancelled};
 use repodna_core::hash::{sha256, to_hex};
 
 /// Number of leading bytes inspected for NUL bytes, matching Git's binary heuristic.
@@ -91,6 +92,83 @@ pub fn read_file(path: &Path, max_bytes: u64) -> ReadOutcome {
     ReadOutcome::Content(content_from_bytes(&buffer))
 }
 
+const READ_CHUNK: usize = 64 * 1024;
+
+fn read_to_cap(
+    mut reader: impl Read,
+    cap: u64,
+    cancel: &CancellationToken,
+) -> Result<io::Result<Vec<u8>>, Cancelled> {
+    let mut remaining = cap;
+    let mut out = Vec::new();
+    let mut chunk = [0; READ_CHUNK];
+    loop {
+        cancel.check()?;
+        if remaining == 0 {
+            return Ok(Ok(out));
+        }
+        let limit = remaining.min(READ_CHUNK as u64) as usize;
+        match reader.read(&mut chunk[..limit]) {
+            Ok(0) => {
+                cancel.check()?;
+                return Ok(Ok(out));
+            }
+            Ok(read) => {
+                out.extend_from_slice(&chunk[..read]);
+                remaining -= read as u64;
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                cancel.check()?;
+                return Ok(Err(error));
+            }
+        }
+    }
+}
+
+/// Reads a bounded regular file with cooperative cancellation between reads and
+/// around decode/hash. An already-running OS read itself is not interrupted.
+pub fn read_file_cancellable(
+    path: &Path,
+    max_bytes: u64,
+    cancel: &CancellationToken,
+) -> Result<ReadOutcome, Cancelled> {
+    cancel.check()?;
+    let metadata = std::fs::symlink_metadata(path);
+    cancel.check()?;
+    let metadata = match metadata {
+        Ok(value) => value,
+        Err(error) => return Ok(ReadOutcome::Unreadable(error.to_string())),
+    };
+    if !metadata.file_type().is_file() {
+        return Ok(ReadOutcome::Unreadable("not a regular file".to_owned()));
+    }
+    if metadata.len() > max_bytes {
+        return Ok(ReadOutcome::TooLarge {
+            bytes: metadata.len(),
+        });
+    }
+    let file = File::open(path);
+    cancel.check()?;
+    let file = match file {
+        Ok(value) => value,
+        Err(error) => return Ok(ReadOutcome::Unreadable(error.to_string())),
+    };
+    let buffer = match read_to_cap(file, max_bytes.saturating_add(1), cancel)? {
+        Ok(value) => value,
+        Err(error) => return Ok(ReadOutcome::Unreadable(error.to_string())),
+    };
+    if buffer.len() as u64 > max_bytes {
+        return Ok(ReadOutcome::TooLarge {
+            bytes: buffer.len() as u64,
+        });
+    }
+    cancel.check()?;
+    let content = content_from_bytes(&buffer);
+    cancel.check()?;
+    Ok(ReadOutcome::Content(content))
+}
+
 /// Builds [`FileContent`] from raw bytes.
 pub fn content_from_bytes(bytes: &[u8]) -> FileContent {
     let binary = looks_binary(bytes);
@@ -149,6 +227,33 @@ pub fn looks_generated(text: &str, language: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunked_reader_stops_after_cancellation_and_never_exceeds_cap() {
+        struct CancelAfterFirst<'a>(&'a CancellationToken);
+        impl Read for CancelAfterFirst<'_> {
+            fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+                assert!(!self.0.is_cancelled(), "another OS read after cancellation");
+                output[0] = b'a';
+                self.0.cancel();
+                Ok(1)
+            }
+        }
+
+        let cancel = CancellationToken::default();
+        assert!(read_to_cap(CancelAfterFirst(&cancel), 4, &cancel).is_err());
+        assert!(read_file_cancellable(Path::new("not-opened"), 64, &cancel).is_err());
+
+        let active = CancellationToken::default();
+        assert_eq!(
+            read_to_cap(&b"abcdef"[..], 4, &active).unwrap().unwrap(),
+            b"abcd"
+        );
+        assert_eq!(
+            read_to_cap(&b"abc"[..], 4, &active).unwrap().unwrap(),
+            b"abc"
+        );
+    }
 
     #[test]
     fn detects_binary_content() {

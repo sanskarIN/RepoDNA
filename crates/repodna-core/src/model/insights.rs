@@ -102,6 +102,47 @@ pub struct DependencyChange {
     pub manifest: String,
 }
 
+/// One cross-directory movement observed in Git's file-level rename records.
+/// This is not a Git directory rename or evidence that every file moved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoricalDirectoryMovement {
+    /// Full captured Git commit ID.
+    pub revision: String,
+    /// Captured author timestamp for the identified commit.
+    pub date: Timestamp,
+    /// Immediate source directory; empty means repository root.
+    pub from_directory: String,
+    /// Immediate destination directory; empty means repository root.
+    pub to_directory: String,
+    /// Number of distinct observed endpoint pairs supporting this row.
+    pub observed_renames: usize,
+    /// Bounded, lexically ordered sample, not the full evidence set.
+    pub witnesses: Vec<HistoricalRenameWitness>,
+}
+
+/// A file-level witness retained from Git's identified rename records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoricalRenameWitness {
+    /// Repository-relative path before the identified rename.
+    pub from: String,
+    /// Repository-relative path after the identified rename.
+    pub to: String,
+}
+
+/// Bounded evidence in the captured history, not exhaustive rename discovery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoricalDirectoryMovements {
+    /// Whether the underlying capture reported an incomplete history.
+    pub history_truncated: bool,
+    /// The projection's file-row or summary bound prevented retaining all rows.
+    pub projection_truncated: bool,
+    /// Source-to-destination groups within individual commits.
+    pub groups: Vec<HistoricalDirectoryMovement>,
+}
+
 /// What changed during the recent window before the analyzed revision.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -127,6 +168,10 @@ pub struct RecentChanges {
     /// Directories with the most churn.
     #[serde(default)]
     pub directories: Vec<DirectoryChange>,
+    /// Captured evidence for cross-directory file moves in this snapshot window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory_movements: Option<HistoricalDirectoryMovements>,
+
     /// Files added in the window that still exist.
     #[serde(default)]
     pub added_files: Vec<String>,

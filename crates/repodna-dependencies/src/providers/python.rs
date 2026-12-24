@@ -4,6 +4,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use repodna_core::model::dependencies::PyLockPackage;
 use repodna_core::model::dependencies::{DependencyScope, ManifestKind};
 use serde_json::Value;
 
@@ -107,6 +108,86 @@ fn requirement_list(
             }
         }
     }
+}
+
+/// Scope of observation is the literal package inventory, never installation selection.
+pub(crate) fn is_pylock_name(name: &str) -> bool {
+    name == "pylock.toml"
+        || name
+            .strip_prefix("pylock.")
+            .and_then(|s| s.strip_suffix(".toml"))
+            .is_some_and(|label| !label.is_empty() && !label.contains('.'))
+}
+
+pub(crate) fn observe_pylock(content: &str) -> Result<Vec<PyLockPackage>, &'static str> {
+    if content.len() > 4 * 1024 * 1024 {
+        return Err("Python lock exceeds the observation byte budget");
+    }
+    let table: toml::Table = content.parse().map_err(|_| "Malformed Python lock TOML")?;
+    if table.get("lock-version").and_then(toml::Value::as_str) != Some("1.0") {
+        return Err("Unsupported Python lock version");
+    }
+    if !table
+        .get("created-by")
+        .and_then(toml::Value::as_str)
+        .is_some_and(|s| !s.is_empty())
+    {
+        return Err("Missing Python lock producer");
+    }
+    let rows = table
+        .get("packages")
+        .and_then(toml::Value::as_array)
+        .ok_or("Missing Python lock package array")?;
+    if rows.len() > 16_384 {
+        return Err("Python lock exceeds the package observation budget");
+    }
+    let mut entries = Vec::with_capacity(rows.len());
+    for row in rows {
+        let row = row.as_table().ok_or("Malformed Python lock package")?;
+        let name = row
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 256
+                    && s.as_bytes()[0].is_ascii_alphanumeric()
+                    && s.as_bytes()[s.len() - 1].is_ascii_alphanumeric()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            })
+            .ok_or("Invalid Python lock package name")?;
+        let version = row
+            .get("version")
+            .map(|v| {
+                v.as_str()
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.len() <= 128
+                            && s.bytes().any(|b| b.is_ascii_digit())
+                            && s.bytes().all(|b| {
+                                b.is_ascii_alphanumeric()
+                                    || matches!(b, b'.' | b'_' | b'-' | b'!' | b'+')
+                            })
+                    })
+                    .map(str::to_owned)
+                    .ok_or("Invalid Python lock version token")
+            })
+            .transpose()?;
+        let has_unresolved_constraints =
+            ["marker", "requires-python"]
+                .iter()
+                .try_fold(false, |seen, key| match row.get(*key) {
+                    None => Ok(seen),
+                    Some(value) if value.as_str().is_some_and(|s| !s.is_empty()) => Ok(true),
+                    Some(_) => Err("Malformed Python lock constraint"),
+                })?;
+        entries.push(PyLockPackage {
+            name: normalize(name),
+            version,
+            has_unresolved_constraints,
+        });
+    }
+    Ok(entries)
 }
 
 impl Python {
@@ -308,7 +389,8 @@ impl EcosystemProvider for Python {
         } else if matches!(
             name,
             "poetry.lock" | "Pipfile.lock" | "uv.lock" | "pdm.lock"
-        ) {
+        ) || is_pylock_name(name)
+        {
             ManifestKind::Lockfile
         } else {
             return None;
@@ -326,6 +408,12 @@ impl EcosystemProvider for Python {
     }
 
     fn parse_lockfile(&self, path: &str, content: &str) -> Result<ParsedLockfile, String> {
+        if is_pylock_name(file_name(path)) {
+            // Selection-unqualified rows are attached separately by the aggregate.
+            return Ok(ParsedLockfile {
+                packages: Vec::new(),
+            });
+        }
         if file_name(path) == "Pipfile.lock" {
             let json: Value = serde_json::from_str(content).map_err(|error| error.to_string())?;
             let mut packages = Vec::new();

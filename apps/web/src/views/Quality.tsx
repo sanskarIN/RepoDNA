@@ -14,6 +14,7 @@ import {
 } from "../components/common";
 import { DataTable } from "../components/DataTable";
 import { count, languageNamer, unitFor } from "../lib/names";
+import { href } from "../lib/router";
 import { useDataset } from "../state";
 
 const MARKERS: Record<MarkerKind, string> = {
@@ -45,6 +46,7 @@ export function Quality() {
         grades: a complex function can be exactly as complex as its problem.
       </PageHeader>
       <SectionStatus status={quality.status} notes={quality.notes} />
+      <p><a href={href("/maintenance")}>Open maintenance review</a> to inspect captured change and complexity leads.</p>
       <div className="tiles">
         <Tile label="Functions measured" value={thousands(complexity.functionsAnalyzed)} />
         <Tile

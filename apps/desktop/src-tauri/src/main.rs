@@ -8,6 +8,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod transient;
+
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -423,6 +425,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Desktop::open())
+        .manage(transient::Transient::default())
         .invoke_handler(tauri::generate_handler![
             session,
             list_repositories,
@@ -432,6 +435,8 @@ fn main() {
             delete_scan,
             load_artifact,
             start_scan,
+            transient::run_transient_architecture,
+            transient::clear_transient_architecture,
             list_remote_references,
             get_job,
             list_jobs,
@@ -446,6 +451,11 @@ fn main() {
         .build(tauri::generate_context!());
     match app {
         Ok(app) => app.run(|handle, event| {
+            if let RunEvent::Exit = &event
+                && let Some(session) = handle.try_state::<transient::Transient>()
+            {
+                session.clear();
+            }
             if let RunEvent::Exit = event
                 && let Some(desktop) = handle.try_state::<Desktop>()
                 && let Ok(library) = desktop.library()

@@ -97,6 +97,7 @@ pub struct GitRunner {
     program: PathBuf,
     version: String,
     timeout: Duration,
+    local_objects_only: bool,
 }
 
 impl GitRunner {
@@ -122,6 +123,7 @@ impl GitRunner {
             program,
             version,
             timeout: DEFAULT_TIMEOUT,
+            local_objects_only: false,
         })
     }
 
@@ -134,6 +136,14 @@ impl GitRunner {
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Restricts Git commands to objects already available to the local object
+    /// store. Missing promisor objects cannot trigger an implicit fetch.
+    #[must_use]
+    pub fn with_local_objects_only(mut self) -> Self {
+        self.local_objects_only = true;
         self
     }
 
@@ -153,6 +163,13 @@ impl GitRunner {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if self.local_objects_only {
+            // Modern Git avoids even attempting a fetch. The empty transport
+            // allowlist also blocks every Git transport on older versions.
+            command
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_ALLOW_PROTOCOL", "");
+        }
         for variable in REDIRECTING_VARIABLES {
             command.env_remove(variable);
         }
@@ -425,6 +442,32 @@ pub fn validate_revision(revision: &str) -> Result<(), GitError> {
 mod tests {
     use super::*;
     use repodna_testkit::{GitRepo, git_available};
+
+    #[test]
+    fn local_object_policy_is_scoped_to_opted_in_git_commands() {
+        let runner = GitRunner {
+            program: PathBuf::from("git"),
+            version: String::new(),
+            timeout: DEFAULT_TIMEOUT,
+            local_objects_only: false,
+        };
+        let offline = runner.clone().with_local_objects_only();
+        let diff = offline.command(None, &["diff"]);
+        let transport = diff
+            .get_envs()
+            .find(|(name, _)| *name == "GIT_ALLOW_PROTOCOL");
+        let lazy_fetch = diff
+            .get_envs()
+            .find(|(name, _)| *name == "GIT_NO_LAZY_FETCH");
+        assert_eq!(transport.and_then(|(_, value)| value), Some("".as_ref()));
+        assert_eq!(lazy_fetch.and_then(|(_, value)| value), Some("1".as_ref()));
+        assert!(
+            runner
+                .command(None, &["clone"])
+                .get_envs()
+                .all(|(name, _)| name != "GIT_ALLOW_PROTOCOL" && name != "GIT_NO_LAZY_FETCH")
+        );
+    }
 
     #[test]
     fn detects_git_and_runs_commands() {

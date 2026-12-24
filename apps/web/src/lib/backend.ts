@@ -163,6 +163,8 @@ export interface Backend {
   card(id: string, dark: boolean, scan?: string): Promise<string>;
   /** Lets the user pick a directory to analyze (desktop only). */
   pickDirectory?(): Promise<string | null>;
+  runTransientArchitecture?(directory: string): Promise<RepositoryDna>;
+  clearTransientArchitecture?(): Promise<void>;
   /** Writes a report through a save dialog (desktop only); returns the saved path. */
   saveReport?(id: string, format: SaveFormat, options?: ReportOptions): Promise<string | null>;
   /** Writes the Project DNA card as SVG or PNG through a save dialog (desktop only). */

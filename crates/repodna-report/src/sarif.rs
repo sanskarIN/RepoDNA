@@ -8,7 +8,7 @@ use repodna_core::finding::Finding;
 use repodna_core::model::artifact::RepositoryDna;
 use repodna_core::severity::Severity;
 
-use crate::ci::CiFindingChange;
+use crate::ci::{CiFindingChange, unique_findings};
 
 fn safe_uri(path: &str) -> Option<String> {
     if path.is_empty()
@@ -75,23 +75,41 @@ fn sarif_level(severity: Severity) -> &'static str {
 /// An introduced scope of Some(empty) emits no results. No repository file
 /// contents, absolute paths, or invented source lines are included.
 pub fn sarif(dna: &RepositoryDna, introduced: Option<&[CiFindingChange]>) -> serde_json::Value {
-    let allowed = introduced.map(|changes| {
+    sarif_with_policy(dna, introduced, false)
+}
+
+/// Emits SARIF for the unique active representatives used by the opt-in CI policy.
+pub fn sarif_for_eligible_changes(
+    dna: &RepositoryDna,
+    eligible: &[CiFindingChange],
+) -> serde_json::Value {
+    sarif_with_policy(dna, Some(eligible), true)
+}
+
+fn sarif_with_policy(
+    dna: &RepositoryDna,
+    eligible: Option<&[CiFindingChange]>,
+    select_representatives: bool,
+) -> serde_json::Value {
+    let allowed = eligible.map(|changes| {
         changes
             .iter()
             .map(|finding| finding.id.as_str())
             .collect::<HashSet<_>>()
     });
-    let mut findings: Vec<_> = dna
-        .findings
-        .iter()
-        .filter(|f| {
-            !f.is_suppressed()
-                && !f.rule.is_empty()
-                && allowed
-                    .as_ref()
-                    .is_none_or(|ids| ids.contains(f.id.as_str()))
-        })
-        .collect();
+    let active = dna.findings.iter().filter(|f| {
+        !f.is_suppressed()
+            && allowed
+                .as_ref()
+                .is_none_or(|ids| ids.contains(f.id.as_str()))
+    });
+    let mut findings = if select_representatives {
+        let mut selected = unique_findings(active);
+        selected.retain(|f| !f.rule.is_empty());
+        selected
+    } else {
+        active.filter(|f| !f.rule.is_empty()).collect()
+    };
     findings.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.id.cmp(&b.id)));
     let mut seen = HashSet::new();
     let mut rules = BTreeMap::new();

@@ -18,7 +18,8 @@ pub mod source;
 
 pub use analysis::{
     AnalysisOutcome, AnalyzeOptions, Loaded, Source, Target, import_artifact, load_stored,
-    load_target, resolve_target, run_analysis,
+    load_target, resolve_target, run_analysis, run_local_analysis_with_reference_session,
+    run_local_architecture_analysis, run_local_architecture_observations,
 };
 pub use config::{ConfigOptions, Overrides, load_config};
 pub use error::{AppError, ErrorKind};
@@ -35,6 +36,9 @@ pub use source::{
 
 /// An explicit source revision selected by the user.
 pub use repodna_git::url::RequestedRevision;
+
+/// Bounded in-process memo for explicitly repeated local architecture scans.
+pub use repodna_engine::LocalArchitectureReferenceSession;
 
 /// Parse one explicit source revision for the CLI, server, and desktop app.
 /// Exactly one selector may be supplied; invalid refs never reach Git.

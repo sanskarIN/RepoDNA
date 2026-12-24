@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { bytes, date, thousands } from "@repodna/visualization";
 import { BrowserScan, useEngine } from "../components/BrowserAnalysis";
+import { LocalReportViewers } from "../components/LocalReportViewers";
 import { RemoteRefPicker } from "../components/RemoteRefPicker";
 import { ScanRecovery } from "../components/ScanRecovery";
+import { TransientArchitecturePanel } from "../components/TransientArchitecturePanel";
 import { CommandBox, ErrorBox, ExternalLink, Note, SearchBox } from "../components/common";
 import { droppedFolder, isArchive } from "../engine/input";
 import { analyze, analyzeDroppedFolder, profile } from "../engine/session";
@@ -761,6 +763,7 @@ export function Home() {
           />
         </div>
       </div>
+      <LocalReportViewers />
       {startupError ? <ErrorBox>{startupError}</ErrorBox> : null}
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {signInNeeded ? (
@@ -777,6 +780,7 @@ export function Home() {
               void opening(entry.name, () => openRecent(entry), `Could not open ${entry.name}`)
             }
           />
+          {backend?.kind === "desktop" ? <TransientArchitecturePanel backend={backend} /> : null}
           {backend ? (
             <ScanForm
               onDone={async (repositoryId, scanId) => {

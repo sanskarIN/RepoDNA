@@ -8,6 +8,7 @@
 pub mod analysis;
 pub mod complexity;
 pub mod deadcode;
+pub mod debt;
 pub mod duplication;
 pub mod findings;
 pub mod hotspots;

@@ -9,8 +9,8 @@
 //! older major versions are upgraded through the registered migrations; newer major
 //! versions are rejected with an actionable error.
 
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -101,18 +101,54 @@ pub fn parse_artifact(json: &str) -> Result<LoadedArtifact> {
     Ok(LoadedArtifact { artifact, warnings })
 }
 
-/// Reads and parses an artifact file.
-pub fn read_artifact(path: &Path) -> Result<LoadedArtifact> {
-    let metadata = fs::metadata(path).map_err(|source| CoreError::io(path, source))?;
-    if metadata.len() > MAX_ARTIFACT_BYTES {
+fn reject_artifact_size(path: &Path, limit: u64) -> CoreError {
+    CoreError::InvalidArtifact(format!(
+        "{} exceeds the {limit}-byte artifact limit",
+        path.display(),
+    ))
+}
+
+fn check_artifact_file(path: &Path, metadata: &fs::Metadata) -> Result<()> {
+    if !metadata.is_file() {
         return Err(CoreError::InvalidArtifact(format!(
-            "{} is larger than the {} MiB artifact limit",
+            "{} is not a regular artifact file",
             path.display(),
-            MAX_ARTIFACT_BYTES / (1024 * 1024)
         )));
     }
-    let text = fs::read_to_string(path).map_err(|source| CoreError::io(path, source))?;
-    parse_artifact(&text)
+    if metadata.len() > MAX_ARTIFACT_BYTES {
+        return Err(reject_artifact_size(path, MAX_ARTIFACT_BYTES));
+    }
+    Ok(())
+}
+
+fn read_artifact_text(path: &Path, reader: impl Read, limit: u64) -> Result<String> {
+    let mut bytes = Vec::new();
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|source| CoreError::io(path, source))?;
+    if bytes.len() as u64 > limit {
+        return Err(reject_artifact_size(path, limit));
+    }
+    String::from_utf8(bytes).map_err(|error| {
+        CoreError::io(
+            path,
+            std::io::Error::new(std::io::ErrorKind::InvalidData, error.utf8_error()),
+        )
+    })
+}
+
+/// Reads and parses a regular artifact file, never reading beyond its byte budget plus one.
+pub fn read_artifact(path: &Path) -> Result<LoadedArtifact> {
+    let preflight = fs::metadata(path).map_err(|source| CoreError::io(path, source))?;
+    check_artifact_file(path, &preflight)?;
+    let file = File::open(path).map_err(|source| CoreError::io(path, source))?;
+    let opened = file
+        .metadata()
+        .map_err(|source| CoreError::io(path, source))?;
+    check_artifact_file(path, &opened)?;
+    // An opened file can grow; a length check alone is not a read limit.
+    parse_artifact(&read_artifact_text(path, file, MAX_ARTIFACT_BYTES)?)
 }
 
 /// Serializes an artifact to JSON.
@@ -144,14 +180,41 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         || "output".into(),
         |name| name.to_string_lossy().into_owned(),
     );
-    let temporary = parent.join(format!(
-        ".{file_name}.{}.{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    let (temporary, file) = {
+        const MAX_ATTEMPTS: usize = 16;
+        let mut reservation = None;
+        for _ in 0..MAX_ATTEMPTS {
+            let candidate = parent.join(format!(
+                ".{file_name}.{}.{}.tmp",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(file) => {
+                    reservation = Some((candidate, file));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(source) => return Err(CoreError::io(path, source)),
+            }
+        }
+        reservation.ok_or_else(|| {
+            CoreError::io(
+                path,
+                std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "could not reserve an artifact temporary file",
+                ),
+            )
+        })?
+    };
 
     let result = (|| -> std::io::Result<()> {
-        let mut file = File::create(&temporary)?;
+        let mut file = file;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -170,6 +233,26 @@ mod tests {
     use super::*;
     use crate::model::identity::RepositoryIdentity;
     use crate::model::metadata::AnalysisMetadata;
+
+    #[test]
+    fn bounded_artifact_text_allows_exact_limit_and_refuses_extra_bytes() {
+        let path = Path::new("owned-artifact.json");
+        assert_eq!(read_artifact_text(path, &b"{}"[..], 2).unwrap(), "{}");
+        assert!(matches!(
+            read_artifact_text(path, &b"{} "[..], 2),
+            Err(CoreError::InvalidArtifact(_))
+        ));
+        assert!(read_artifact_text(path, &b"\xff"[..], 1).is_err());
+    }
+
+    #[test]
+    fn artifact_reader_refuses_directory_before_parsing() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            read_artifact(directory.path()),
+            Err(CoreError::InvalidArtifact(_))
+        ));
+    }
 
     fn artifact() -> RepositoryDna {
         RepositoryDna::new(

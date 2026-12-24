@@ -15,6 +15,9 @@ pub struct DeclaredDependency {
     /// `registry`, `git`, `path`, `workspace` (a package of the same workspace), or
     /// `inherited` (declared in a shared workspace table and resolved during aggregation).
     pub source: String,
+    /// Direct, safe manifest-relative Cargo directory locator, if captured.
+    /// Never copied from a shared workspace dependency template.
+    pub direct_cargo_path: Option<String>,
 }
 
 impl DeclaredDependency {
@@ -29,6 +32,7 @@ impl DeclaredDependency {
             requirement: requirement.filter(|r| !r.trim().is_empty()),
             scope,
             source: "registry".to_owned(),
+            direct_cargo_path: None,
         }
     }
 
@@ -56,6 +60,8 @@ pub struct ParsedManifest {
     pub shared_dependencies: Vec<DeclaredDependency>,
     /// Workspace member patterns declared by this manifest.
     pub workspace_members: Vec<String>,
+    /// Raw Cargo exclusion selectors, captured atomically or left unknown.
+    pub cargo_workspace_excludes: Option<Vec<String>>,
     /// Workspace tool, e.g. `cargo-workspace`, when this manifest declares a workspace.
     pub workspace_tool: Option<String>,
     /// Explicit workspace root directory relative to this package, if declared.

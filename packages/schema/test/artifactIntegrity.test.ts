@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { optionalEvidenceCoverage } from "../src/optionalEvidenceCoverage";
 import {
   artifactShape,
   inspectArtifact,
@@ -22,6 +23,33 @@ describe("checked-in RepoDNA artifact schema integration", () => {
     const shape = artifactShape();
     expect(artifactShape()).toBe(shape);
     expect(shape.references.size > 50).toBe(true);
+  });
+
+  it("identifies stale schema coverage without exposing optional evidence values", () => {
+    const input = {
+      evolution: { releaseWindows: [{ dependencyComparison: { name: "private-package" } }] },
+      dependencies: { lockfiles: [{ pythonLock: { raw: "private-metadata" } }] },
+    };
+    const stale = optionalEvidenceCoverage(input, { $defs: {} });
+    expect(stale.uncovered).toEqual([
+      "evolution.releaseWindows",
+      "evolution.releaseWindows[].dependencyComparison",
+      "dependencies.lockfiles[].pythonLock",
+    ]);
+    expect(JSON.stringify(stale)).not.toContain("private-");
+    const updated = optionalEvidenceCoverage(input, { $defs: {
+      EvolutionReport: { properties: { releaseWindows: {} } },
+      ReleaseWindow: { properties: { dependencyComparison: {} } },
+      LockfileRecord: { properties: { pythonLock: {} } },
+    } });
+    expect(updated).toEqual({ uncovered: [], scanLimitReached: false });
+  });
+
+  it("reports incomplete inspection rather than scanning unlimited stale-schema rows", () => {
+    const input = { dependencies: { lockfiles: [...Array.from({ length: 2048 }, () => ({})), { npmProvenance: {} }] } };
+    expect(optionalEvidenceCoverage(input, { $defs: {} })).toEqual({
+      uncovered: [], scanLimitReached: true,
+    });
   });
 
   it("reports absent required sections using the checked-in schema", async () => {

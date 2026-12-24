@@ -1,6 +1,8 @@
 //! Go modules: `go.mod`, `go.work`, and `go.sum`.
 
-use repodna_core::model::dependencies::{DependencyScope, ManifestKind};
+use std::collections::BTreeMap;
+
+use repodna_core::model::dependencies::{DependencyScope, GoChecksumRecord, ManifestKind};
 
 use crate::model::{
     DeclaredDependency, EcosystemProvider, FileMatch, ParsedLockfile, ParsedManifest, file_name,
@@ -47,6 +49,87 @@ fn directives(content: &str) -> Vec<(String, String)> {
         }
     }
     entries
+}
+
+const MAX_SUM_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SUM_LINES: usize = 16_384;
+const MAX_SUM_RECORDS: usize = 4_096;
+
+pub(crate) fn observe_sums(content: &str) -> Result<Vec<GoChecksumRecord>, &'static str> {
+    if content.len() > MAX_SUM_BYTES {
+        return Err("Go checksum byte budget exceeded");
+    }
+    type SumRows<'a> = BTreeMap<(&'a str, &'a str), (Option<&'a str>, Option<&'a str>)>;
+    let mut observed = SumRows::new();
+    for (index, line) in content.lines().enumerate() {
+        if index == MAX_SUM_LINES {
+            return Err("Go checksum line budget exceeded");
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut fields = line.split_ascii_whitespace();
+        let (Some(module), Some(version), Some(digest), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err("invalid Go checksum row");
+        };
+        let (version, is_manifest) = version
+            .strip_suffix("/go.mod")
+            .map_or((version, false), |version| (version, true));
+        let valid_module = !module.is_empty()
+            && module.len() <= 512
+            && module.split('/').all(|part| {
+                !matches!(part, "" | "." | "..")
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))
+            });
+        let valid_version = version.len() <= 128
+            && version.strip_prefix('v').is_some_and(|rest| {
+                rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                    && rest
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+            });
+        if !valid_module || !valid_version {
+            return Err("invalid Go module checksum identity");
+        }
+        // Shape only: do not decode the digest or verify external content.
+        let digest = digest
+            .strip_prefix("h1:")
+            .filter(|value| {
+                let unpadded = value.trim_end_matches('=');
+                !unpadded.is_empty()
+                    && value.len() <= 128
+                    && value.len() - unpadded.len() <= 2
+                    && unpadded
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(&b))
+            })
+            .ok_or("unsupported Go checksum row format")?;
+        let key = (module, version);
+        if observed.len() == MAX_SUM_RECORDS && !observed.contains_key(&key) {
+            return Err("Go checksum module/version budget exceeded");
+        }
+        let (archive, manifest) = observed.entry(key).or_default();
+        let slot = if is_manifest { manifest } else { archive };
+        if slot.is_some_and(|old| old != digest) {
+            return Err("conflicting Go checksum records");
+        }
+        *slot = Some(digest);
+    }
+    Ok(observed
+        .into_iter()
+        .map(
+            |((module, version), (archive, manifest))| GoChecksumRecord {
+                module: module.to_owned(),
+                version: version.to_owned(),
+                archive: archive.is_some(),
+                manifest: manifest.is_some(),
+            },
+        )
+        .collect())
 }
 
 impl EcosystemProvider for Go {
@@ -116,18 +199,9 @@ impl EcosystemProvider for Go {
     }
 
     fn parse_lockfile(&self, _path: &str, content: &str) -> Result<ParsedLockfile, String> {
-        let mut packages: Vec<(String, String)> = content
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                let module = fields.next()?;
-                let version = fields.next()?.trim_end_matches("/go.mod");
-                Some((module.to_owned(), version.to_owned()))
-            })
-            .collect();
-        packages.sort();
-        packages.dedup();
-        Ok(ParsedLockfile { packages })
+        // The report publishes these as checksum observations, never pins.
+        observe_sums(content).map_err(str::to_owned)?;
+        Ok(ParsedLockfile::default())
     }
 }
 
@@ -173,9 +247,26 @@ mod tests {
                 "github.com/lib/pq v1.10.9 h1:abc=\ngithub.com/lib/pq v1.10.9/go.mod h1:def=\n",
             )
             .unwrap();
-        assert_eq!(
-            sum.packages,
-            vec![("github.com/lib/pq".into(), "v1.10.9".into())]
+        assert!(sum.packages.is_empty());
+    }
+
+    #[test]
+    fn go_sum_record_kinds_are_distinct_and_invalid_rows_withhold_evidence() {
+        let observed = observe_sums(concat!(
+            "example.org/a v1.0.0/go.mod h1:abc=\n",
+            "example.org/a v1.0.0/go.mod h1:abc=\n",
+            "example.org/a v2.0.0 h1:def=\n",
+            "example.org/a v2.0.0/go.mod h1:ghi=\n",
+        ))
+        .unwrap();
+        assert_eq!(observed.len(), 2);
+        assert!(!observed[0].archive && observed[0].manifest);
+        assert!(observed[1].archive && observed[1].manifest);
+        assert!(!format!("{observed:?}").contains("abc="));
+        assert!(
+            observe_sums("example.org/a v1.0.0 h1:abc=\nexample.org/a v1.0.0 h1:def=\n").is_err()
         );
+        assert!(observe_sums("example.org/a v1.0.0 h1:abc=\ninvalid\n").is_err());
+        assert!(observe_sums("example.org/a v1.0.0 h2:abc=\n").is_err());
     }
 }

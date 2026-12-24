@@ -131,12 +131,99 @@ fn record(
     Ok((scan, previous, changes))
 }
 
+pub fn run_local_architecture_analysis(
+    paths: &AppPaths,
+    options: &AnalyzeOptions,
+    progress: Progress,
+    cancel: &CancellationToken,
+) -> Result<(AnalysisOutcome, repodna_engine::CargoDeclarationCapture), AppError> {
+    if !matches!(InputSpec::detect(&options.input), InputSpec::Directory(_)) {
+        return Err(AppError::usage(
+            "Cargo architecture capture requires a local directory",
+        ));
+    }
+    let mut options = options.clone();
+    options.no_store = true;
+    let mut capture = repodna_engine::CargoDeclarationCapture::NotAnalyzed;
+    let outcome = run_analysis_inner(
+        paths,
+        &options,
+        progress,
+        cancel,
+        Some(&mut capture),
+        None,
+        None,
+    )?;
+    Ok((outcome, capture))
+}
+
+/// Run a local, ephemeral architecture analysis with both transient lanes.
+pub fn run_local_architecture_observations(
+    paths: &AppPaths,
+    options: &AnalyzeOptions,
+    progress: Progress,
+    cancel: &CancellationToken,
+) -> Result<(AnalysisOutcome, repodna_engine::LocalArchitectureCapture), AppError> {
+    if !matches!(InputSpec::detect(&options.input), InputSpec::Directory(_)) {
+        return Err(AppError::usage(
+            "Architecture observations require a local directory",
+        ));
+    }
+    let mut options = options.clone();
+    options.no_store = true;
+    let mut capture = repodna_engine::LocalArchitectureCapture {
+        cargo: repodna_engine::CargoDeclarationCapture::NotAnalyzed,
+        npm: repodna_engine::ObservedPairs::Unavailable,
+    };
+    let outcome = run_analysis_inner(
+        paths,
+        &options,
+        progress,
+        cancel,
+        None,
+        Some(&mut capture),
+        None,
+    )?;
+    Ok((outcome, capture))
+}
+
+/// Runs a fresh local directory analysis with an opt-in in-memory reference memo.
+/// The caller owns the session and may retain it across explicit analyses.
+/// Artifacts and file-cache entries are never written to the local store.
+pub fn run_local_analysis_with_reference_session(
+    paths: &AppPaths,
+    options: &AnalyzeOptions,
+    progress: Progress,
+    cancel: &CancellationToken,
+    session: &mut repodna_engine::LocalArchitectureReferenceSession,
+) -> Result<AnalysisOutcome, AppError> {
+    if !matches!(InputSpec::detect(&options.input), InputSpec::Directory(_)) {
+        return Err(AppError::usage(
+            "Reference reuse requires a local directory",
+        ));
+    }
+    let mut options = options.clone();
+    options.no_store = true;
+    run_analysis_inner(paths, &options, progress, cancel, None, None, Some(session))
+}
 /// Analyzes `options.input`.
 pub fn run_analysis(
     paths: &AppPaths,
     options: &AnalyzeOptions,
     progress: Progress,
     cancel: &CancellationToken,
+) -> Result<AnalysisOutcome, AppError> {
+    run_analysis_inner(paths, options, progress, cancel, None, None, None)
+}
+
+fn run_analysis_inner(
+    paths: &AppPaths,
+    options: &AnalyzeOptions,
+    progress: Progress,
+    cancel: &CancellationToken,
+    capture: Option<&mut repodna_engine::CargoDeclarationCapture>,
+    local_capture: Option<&mut repodna_engine::LocalArchitectureCapture>,
+    reference_session: Option<&mut repodna_engine::LocalArchitectureReferenceSession>,
 ) -> Result<AnalysisOutcome, AppError> {
     let spec = InputSpec::detect(&options.input);
     if options.fetch.revision.is_some() && !matches!(&spec, InputSpec::Url(_)) {
@@ -180,7 +267,20 @@ pub fn run_analysis(
         reference_time: options.reference_time,
         reproducible: options.reproducible,
     };
-    let dna = analyze(&request, cancel)?;
+    let dna = if let Some(session) = reference_session {
+        repodna_engine::analyze_with_local_reference_session(&request, cancel, session)?
+    } else if let Some(local) = local_capture {
+        let (dna, evidence) =
+            repodna_engine::analyze_with_local_architecture_capture(&request, cancel)?;
+        *local = evidence;
+        dna
+    } else if let Some(capture) = capture {
+        let (dna, evidence) = repodna_engine::analyze_with_cargo_capture(&request, cancel)?;
+        *capture = evidence;
+        dna
+    } else {
+        analyze(&request, cancel)?
+    };
 
     let mut outcome = AnalysisOutcome {
         scan: None,

@@ -6,6 +6,7 @@ import { Note, Omittable, PageHeader, Panel, SectionStatus, Tile } from "../comp
 import { DataTable } from "../components/DataTable";
 import { MIN_MONTHS_FOR_MONTHLY_CHART, continuousDays } from "../lib/activity";
 import { contributorNamer, count } from "../lib/names";
+import { href } from "../lib/router";
 import { useDataset } from "../state";
 
 const ACTIVITY: Record<string, string> = {
@@ -67,6 +68,7 @@ export function History() {
         {git.activity.description}
       </PageHeader>
       <SectionStatus status={git.status} notes={git.notes} />
+      <p><a href={href("/history-evidence")}>Review recorded release windows and file movement evidence</a>.</p>
       {git.currentBranch ? (
         <p className="muted">
           Analyzed checkout branch: <strong>{git.currentBranch}</strong>.

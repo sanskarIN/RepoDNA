@@ -9,9 +9,11 @@
 //! With an [`AnalysisCache`], lexical analysis results are reused for files whose content,
 //! language definition, and RepoDNA version are unchanged.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use rayon::prelude::*;
 use repodna_core::cancel::{CancellationToken, Cancelled};
@@ -23,9 +25,10 @@ use repodna_core::model::security::PatternCandidate;
 use repodna_core::model::structure::{FileCategory, FileRecord, LineCounts, SkipReason};
 use repodna_core::paths;
 use repodna_dependencies::is_dependency_file;
+use repodna_discovery::content::read_file_cancellable;
 use repodna_discovery::{
     ClassificationOverrides, DiscoveredFile, DiscoveryOptions, LinguistAttributes, ReadOutcome,
-    classify, discover, looks_generated, read_file,
+    classify, discover, looks_generated,
 };
 use repodna_parser::{
     ANALYZER_VERSION, FileAnalysis, LanguageRegistry, LanguageSpec, analyze_and_tokenize,
@@ -64,6 +67,33 @@ pub fn language_fingerprint(spec: &LanguageSpec) -> String {
     let mut hasher = StableHasher::new();
     hasher.str_field(&format!("{spec:?}"));
     hasher.finish_hex()
+}
+
+type LanguageFingerprints<'a> = HashMap<&'a str, String>;
+
+fn collect_language_fingerprints(registry: &LanguageRegistry) -> LanguageFingerprints<'_> {
+    registry
+        .languages()
+        .iter()
+        .map(|spec| (spec.id.as_str(), language_fingerprint(spec)))
+        .collect()
+}
+
+static BUILTIN_LANGUAGE_FINGERPRINTS: LazyLock<LanguageFingerprints<'static>> =
+    LazyLock::new(|| collect_language_fingerprints(LanguageRegistry::builtin()));
+
+fn pass_language_fingerprints(
+    registry: &LanguageRegistry,
+    cache_enabled: bool,
+) -> Cow<'_, LanguageFingerprints<'_>> {
+    if !cache_enabled {
+        Cow::Owned(HashMap::new())
+    } else if std::ptr::eq(registry, LanguageRegistry::builtin()) {
+        Cow::Borrowed(&*BUILTIN_LANGUAGE_FINGERPRINTS)
+    } else {
+        // Never use the built-in map for a custom registry, including same-ID replacements.
+        Cow::Owned(collect_language_fingerprints(registry))
+    }
 }
 
 /// The cache key for the analysis of a file with the given content hash.
@@ -154,8 +184,8 @@ pub struct ScanOptions<'a> {
 struct PassContext<'a> {
     options: &'a ScanOptions<'a>,
     overrides: &'a ClassificationOverrides,
-    /// Language fingerprints by identifier, computed once per pass when caching.
-    fingerprints: HashMap<&'a str, String>,
+    /// Shared for the immutable built-in registry; scoped to this pass otherwise.
+    fingerprints: Cow<'a, LanguageFingerprints<'a>>,
 }
 
 /// Builds classification overrides from configuration patterns.
@@ -188,14 +218,21 @@ pub fn classification_overrides_with(
 const MAX_ATTRIBUTES_BYTES: u64 = 256 * 1024;
 
 /// Reads the linguist attributes of every discovered `.gitattributes` file.
-fn linguist_attributes(files: &[DiscoveredFile]) -> (LinguistAttributes, Vec<String>) {
+fn linguist_attributes(
+    files: &[DiscoveredFile],
+    cancel: &CancellationToken,
+) -> Result<(LinguistAttributes, Vec<String>), Cancelled> {
+    cancel.check()?;
     let mut attributes = LinguistAttributes::default();
     let mut used = Vec::new();
     for file in files {
+        cancel.check()?;
         if paths::file_name(&file.path) != ".gitattributes" {
             continue;
         }
-        let ReadOutcome::Content(content) = read_file(&file.absolute, MAX_ATTRIBUTES_BYTES) else {
+        let ReadOutcome::Content(content) =
+            read_file_cancellable(&file.absolute, MAX_ATTRIBUTES_BYTES, cancel)?
+        else {
             continue;
         };
         let Some(text) = content.text.as_deref() else {
@@ -211,11 +248,13 @@ fn linguist_attributes(files: &[DiscoveredFile]) -> (LinguistAttributes, Vec<Str
         };
         let before = count_rules(&attributes);
         attributes.add_file(paths::parent(&file.path), text);
+        cancel.check()?;
         if count_rules(&attributes) != before {
             used.push(file.path.clone());
         }
     }
-    (attributes, used)
+    cancel.check()?;
+    Ok((attributes, used))
 }
 
 /// Counts lines of a file without a known language: blank lines and everything else.
@@ -252,7 +291,12 @@ struct Processed {
     cache_hit: bool,
 }
 
-fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed {
+fn process(
+    discovered: &DiscoveredFile,
+    context: &PassContext<'_>,
+    cancel: &CancellationToken,
+) -> Result<Processed, Cancelled> {
+    cancel.check()?;
     let options = context.options;
     let overrides = context.overrides;
     let config = options.config;
@@ -291,7 +335,7 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
     ) {
         record.binary = true;
     } else {
-        match read_file(&discovered.absolute, config.analysis.max_file_bytes) {
+        match read_file_cancellable(&discovered.absolute, config.analysis.max_file_bytes, cancel)? {
             ReadOutcome::TooLarge { .. } => record.skipped = Some(SkipReason::TooLarge),
             ReadOutcome::Unreadable(_) => record.skipped = Some(SkipReason::Unreadable),
             ReadOutcome::Content(content) => {
@@ -379,6 +423,7 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
                         Some(spec) => record.lines = Some(count_lines(spec, text)),
                         None => record.lines = Some(plain_line_counts(text)),
                     }
+                    cancel.check()?;
                     processed.file.inline_tests =
                         code && has_inline_tests(language.as_deref(), text);
                     if stages.contains(Stage::Security)
@@ -386,6 +431,7 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
                     {
                         processed.security_scanned = true;
                         processed.secrets = find_secrets(&discovered.path, text, spec);
+                        cancel.check()?;
                         if !classification.vendored {
                             processed.patterns = scan_patterns(&discovered.path, text, spec);
                         }
@@ -402,7 +448,8 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
     record.vendored = classification.vendored;
     processed.file.language_kind = language_kind;
     processed.file.record = record;
-    processed
+    cancel.check()?;
+    Ok(processed)
 }
 
 /// Runs discovery and the file pass.
@@ -437,14 +484,16 @@ pub fn scan_files(
     })?;
 
     // Linguist attributes can only be read once the `.gitattributes` files are found.
-    let (attributes, attribute_files) = linguist_attributes(&discovery.files);
+    let (attributes, attribute_files) = linguist_attributes(&discovery.files, cancel)?;
     if !attributes.is_empty() {
         overrides = classification_overrides_with(config, &attributes)?;
         for file in &mut discovery.files {
+            cancel.check()?;
             file.classification = classify(&file.path, file.language_kind, &overrides);
         }
     }
 
+    cancel.check()?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
@@ -458,16 +507,7 @@ pub fn scan_files(
         ..ScanResult::default()
     };
     let total = discovery.files.len();
-    let fingerprints: HashMap<&str, String> = if options.cache.is_some() {
-        options
-            .registry
-            .languages()
-            .iter()
-            .map(|spec| (spec.id.as_str(), language_fingerprint(spec)))
-            .collect()
-    } else {
-        HashMap::new()
-    };
+    let fingerprints = pass_language_fingerprints(options.registry, options.cache.is_some());
     let context = PassContext {
         options,
         overrides: &overrides,
@@ -479,10 +519,7 @@ pub fn scan_files(
         let work = || -> Result<Vec<Processed>, Cancelled> {
             chunk
                 .par_iter()
-                .map(|file| {
-                    cancel.check()?;
-                    Ok(process(file, &context))
-                })
+                .map(|file| process(file, &context, cancel))
                 .collect()
         };
         let processed = match &pool {
@@ -549,6 +586,39 @@ mod tests {
     use super::*;
     use repodna_testkit::write_tree;
 
+    #[test]
+    fn shared_builtin_fingerprints_preserve_cache_keys_and_isolate_overrides() {
+        let registry = LanguageRegistry::builtin();
+        let first = pass_language_fingerprints(registry, true);
+        let second = pass_language_fingerprints(registry, true);
+        assert!(matches!(
+            (&first, &second),
+            (Cow::Borrowed(_), Cow::Borrowed(_))
+        ));
+        assert!(std::ptr::eq(first.as_ref(), second.as_ref()));
+        let original = &registry.languages()[0];
+        let hash = [5; 32];
+        let original_fingerprint = first.get(original.id.as_str()).unwrap();
+        assert_eq!(
+            cache_key(&hash, original_fingerprint),
+            cache_key(&hash, &language_fingerprint(original)),
+        );
+
+        let mut changed = original.clone();
+        changed
+            .extensions
+            .push("repodna-fingerprint-fixture".to_owned());
+        let custom = LanguageRegistry::builtin_with(vec![changed]);
+        let custom_fingerprints = pass_language_fingerprints(&custom, true);
+        assert!(matches!(&custom_fingerprints, Cow::Owned(_)));
+        assert_ne!(
+            custom_fingerprints.get(original.id.as_str()).unwrap(),
+            original_fingerprint,
+        );
+
+        assert!(pass_language_fingerprints(registry, false).is_empty());
+    }
+
     fn scan(files: &[(&str, &str)], stages: StageSet) -> ScanResult {
         let dir = tempfile::tempdir().unwrap();
         write_tree(dir.path(), files);
@@ -565,6 +635,14 @@ mod tests {
 
     fn all_stages() -> StageSet {
         StageSet::of(&Stage::ALL)
+    }
+
+    #[test]
+    fn pre_cancelled_attribute_pass_never_returns_partial_success() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(matches!(linguist_attributes(&[], &cancel), Err(Cancelled)));
+        assert!(linguist_attributes(&[], &CancellationToken::new()).is_ok());
     }
 
     #[test]

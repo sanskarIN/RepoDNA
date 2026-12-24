@@ -15,6 +15,29 @@ Everything here is static and lexical. Imports computed at run time, dependency 
 reflection, configuration-driven loading, and generated code are invisible, and reports say
 so in their method notes.
 
+## Compare recorded edges between two saved snapshots
+
+Run the native CLI with two existing local analysis artifacts, then open the output in
+**Architecture evidence diff** in the shared browser or desktop app. You can also reach
+this viewer from the Architecture page. No active analysis is needed there.
+
+```sh
+repodna compare before.repodna after.repodna --architecture-edges --format json --output edges.json
+```
+
+The report compares directed file and module evidence, not commits, versions, releases or
+observed runtime behavior. File edge mechanisms remain distinct. The earliest recorded
+source line is context, not edge identity; moving an otherwise equivalent import to another
+line does not change the edge. An endpoint observed only on one side may be missing from
+the other report. If that side's coverage is incomplete, the viewer specifically labels
+it not observed. Neither label proves a deletion, and totals can include nonlisted edges
+when the CLI truncates display rows.
+
+Open one architecture comparison v1 JSON file up to 16 MiB. This is a separate local
+report, not a RepositoryDna analysis artifact, dependency JSON, generic comparison,
+or a Time Machine snapshot. The viewer does not upload or retain the file and does
+not follow endpoint paths. Review endpoint names before sharing the JSON.
+
 ## Modules
 
 Package manifests (a Rust crate, an npm package, a Go module, a Maven module, ...) declare

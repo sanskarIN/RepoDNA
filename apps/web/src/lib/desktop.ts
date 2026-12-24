@@ -111,6 +111,13 @@ export class DesktopBackend implements Backend {
     return checkSvgCard(await this.call<unknown>("render_card", { id, dark, scan: scan ?? null }));
   }
 
+  async runTransientArchitecture(directory: string): Promise<RepositoryDna> {
+    return checkNativeArtifact(await this.call<unknown>("run_transient_architecture", { directory }));
+  }
+
+  async clearTransientArchitecture(): Promise<void> {
+    await this.call("clear_transient_architecture");
+  }
   async pickDirectory(): Promise<string | null> {
     return checkOptionalPath(await this.call<unknown>("pick_directory"));
   }

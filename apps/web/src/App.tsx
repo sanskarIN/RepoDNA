@@ -8,11 +8,17 @@ import type { RecentStore } from "./lib/recent";
 import { AppProvider, useApp, type Dataset } from "./state";
 import { About } from "./views/About";
 import { Architecture } from "./views/Architecture";
+import { ArchitectureDiffView } from "./views/ArchitectureDiffView";
+import { ArchitectureObservations } from "./views/ArchitectureObservations";
 import { Compare } from "./views/Compare";
 import { Dependencies } from "./views/Dependencies";
+import { DependencyEvidence } from "./views/DependencyEvidence";
 import { Files } from "./views/Files";
 import { Findings } from "./views/Findings";
 import { History } from "./views/History";
+import { HistoryEvidence } from "./views/HistoryEvidence";
+import { Impact } from "./views/Impact";
+import { Maintenance } from "./views/Maintenance";
 import { Home } from "./views/Home";
 import { Hotspots } from "./views/Hotspots";
 import { Licenses, PrivacyPolicy, TermsOfUse } from "./views/Legal";
@@ -29,12 +35,18 @@ const VIEWS: Record<string, () => ReactNode> = {
   "/": Home,
   "/overview": Overview,
   "/architecture": Architecture,
+  "/architecture-diff": ArchitectureDiffView,
+  "/architecture-observations": ArchitectureObservations,
   "/dependencies": Dependencies,
+  "/dependency-evidence": DependencyEvidence,
   "/history": History,
+  "/history-evidence": HistoryEvidence,
   "/time-machine": TimeMachine,
   "/files": Files,
+  "/impact": Impact,
   "/hotspots": Hotspots,
   "/quality": Quality,
+  "/maintenance": Maintenance,
   "/project": Project,
   "/security": Security,
   "/findings": Findings,

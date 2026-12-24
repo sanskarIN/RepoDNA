@@ -169,6 +169,18 @@ export function ArtifactIntegrityPanel({ current }: { current?: RepositoryDna })
             <dd>{report.warnings.toLocaleString()}</dd>
           </dl>
           <p>{COMPATIBILITY[report.compatibility]}</p>
+          {report.optionalEvidenceCoverage.uncovered.length > 0 ||
+          report.optionalEvidenceCoverage.scanLimitReached ? (
+            <Note caution>
+              The bundled schema cannot establish conformance for all optional evidence in this artifact.
+              {report.optionalEvidenceCoverage.uncovered.length > 0 ? (
+                <> Uncovered fields: {report.optionalEvidenceCoverage.uncovered.join(", ")}.</>
+              ) : null}
+              {report.optionalEvidenceCoverage.scanLimitReached ? (
+                <> The optional-evidence scan did not cover every row.</>
+              ) : null}
+            </Note>
+          ) : null}
           {!report.complete ? (
             <Note caution>
               The checker reached a work or nesting limit. Some fields were not checked.

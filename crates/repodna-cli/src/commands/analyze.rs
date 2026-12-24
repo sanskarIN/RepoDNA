@@ -256,3 +256,166 @@ pub fn run(ctx: &Ctx, cmd: &AnalyzeCmd) -> Result<(), AppError> {
     }
     Ok(())
 }
+
+/// Explicit local session: runs only when the operator requests a scan.
+pub fn run_local_session(ctx: &Ctx, directory: &str) -> Result<(), AppError> {
+    use repodna_engine::{InputSpec, LocalArchitectureReferenceSession};
+    use std::io::IsTerminal as _;
+
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() || !std::io::stdout().is_terminal() {
+        return Err(AppError::usage(
+            "local-session requires an interactive terminal",
+        ));
+    }
+    if !matches!(InputSpec::detect(directory), InputSpec::Directory(_)) {
+        return Err(AppError::usage("local-session requires a local directory"));
+    }
+    let mut options = repodna_app::AnalyzeOptions {
+        input: directory.to_owned(),
+        config: ctx.config_options(&crate::cli::AnalysisArgs::default()),
+        no_store: true,
+        ..repodna_app::AnalyzeOptions::default()
+    };
+    options.config.overrides.profile =
+        Some(repodna_core::config::AnalysisProfile::ArchitectureOnly);
+    let mut session = LocalArchitectureReferenceSession::default();
+    print(
+        "Local architecture session: type scan to analyze or quit to exit. Results are not stored.",
+    )?;
+
+    local_session_commands(
+        stdin.lock(),
+        || {
+            let result = repodna_app::run_local_analysis_with_reference_session(
+                &ctx.paths,
+                &options,
+                ctx.progress(),
+                &ctx.cancel,
+                &mut session,
+            );
+            if let Some(reporter) = &ctx.reporter {
+                reporter.finish();
+            }
+            let outcome = result?;
+            print(&summary(
+                &outcome.dna,
+                Some(&outcome),
+                ctx.out,
+                crate::term::width(),
+            ))
+        },
+        |error| {
+            crate::report_error(ctx.err, error);
+            print("Fix the input or configuration and type scan to retry, or quit to exit.")
+        },
+        || print("Type scan to analyze or quit to exit."),
+    )
+}
+
+fn local_session_commands(
+    mut input: impl std::io::BufRead,
+    mut scan: impl FnMut() -> Result<(), AppError>,
+    mut retry: impl FnMut(&AppError) -> Result<(), AppError>,
+    mut help: impl FnMut() -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    use repodna_app::ErrorKind;
+
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input
+            .read_line(&mut line)
+            .map_err(|error| AppError::usage(error.to_string()))?
+            == 0
+        {
+            return Ok(());
+        }
+        match line.trim() {
+            "quit" | "exit" => return Ok(()),
+            "scan" => match scan() {
+                Ok(()) => {}
+                Err(error) if matches!(error.kind, ErrorKind::Input | ErrorKind::Config) => {
+                    retry(&error)?;
+                }
+                Err(error) => return Err(error),
+            },
+            "" => {}
+            _ => help()?,
+        }
+    }
+}
+
+#[cfg(test)]
+mod local_session_tests {
+    use super::local_session_commands;
+    use repodna_app::{AppError, ErrorKind};
+
+    #[test]
+    fn input_and_config_can_be_fixed_without_restarting() -> Result<(), AppError> {
+        let mut scans = 0;
+        let mut retried = Vec::new();
+        local_session_commands(
+            &b"scan\nscan\nscan\nquit\nscan\n"[..],
+            || {
+                scans += 1;
+                match scans {
+                    1 => Err(AppError::input("directory unavailable")),
+                    2 => Err(AppError::config("invalid config")),
+                    _ => Ok(()),
+                }
+            },
+            |error| {
+                retried.push(error.kind);
+                Ok(())
+            },
+            || panic!("no invalid commands in fixture"),
+        )?;
+        assert_eq!(scans, 3);
+        assert_eq!(retried, [ErrorKind::Input, ErrorKind::Config]);
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_cancellation_terminates_without_retrying() {
+        let mut scans = 0;
+        let result = local_session_commands(
+            &b"scan\nscan\n"[..],
+            || {
+                scans += 1;
+                Err(AppError::cancelled())
+            },
+            |_| panic!("cancellation is not a retryable scan error"),
+            || panic!("no invalid commands in fixture"),
+        );
+        assert_eq!(result, Err(AppError::cancelled()));
+        assert_eq!(scans, 1);
+    }
+
+    #[test]
+    fn an_internal_failure_is_not_swallowed() {
+        let result = local_session_commands(
+            &b"scan\n"[..],
+            || Err(AppError::internal("failure")),
+            |_| panic!("internal errors are terminal"),
+            || panic!("no invalid commands in fixture"),
+        );
+        assert_eq!(result, Err(AppError::internal("failure")));
+    }
+
+    #[test]
+    fn blank_commands_and_eof_never_trigger_analysis() -> Result<(), AppError> {
+        let mut helps = 0;
+        local_session_commands(
+            &b"\r\n  \r\nunknown\r\n"[..],
+            || panic!("no scan requested"),
+            |_| panic!("no scan requested"),
+            || {
+                helps += 1;
+                Ok(())
+            },
+        )?;
+        assert_eq!(helps, 1);
+        Ok(())
+    }
+}

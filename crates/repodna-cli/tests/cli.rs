@@ -454,6 +454,17 @@ fn ci_github_new_only_does_not_annotate_unchanged_findings() {
 }
 
 #[test]
+fn ci_include_escalated_requires_both_baseline_and_new_only() {
+    let env = Env::new();
+    let without_baseline = env.run(&["ci", "--include-escalated"]);
+    assert_eq!(code(&without_baseline), 2, "{}", stderr(&without_baseline));
+    assert!(stderr(&without_baseline).contains("--baseline"));
+    let without_new_only = env.run(&["ci", "--baseline", "unused.json", "--include-escalated"]);
+    assert_eq!(code(&without_new_only), 2, "{}", stderr(&without_new_only));
+    assert!(stderr(&without_new_only).contains("--new-only"));
+}
+
+#[test]
 fn ci_exports_sarif_from_real_repository_and_filters_existing_baseline() {
     let env = Env::new();
     let repo = env.work("widget");
@@ -980,6 +991,46 @@ fn impact_uses_real_static_edges_from_directory_and_portable_artifact() {
     ]);
     assert_eq!(code(&second), 0, "{}", stderr(&second));
     assert_eq!(first.stdout, second.stdout);
+
+    let mut csv_args = args;
+    csv_args[7] = "csv";
+    let csv = env.run(&csv_args);
+    assert_eq!(code(&csv), 0, "{}", stderr(&csv));
+    let mut artifact_csv_args = csv_args;
+    artifact_csv_args[1] = artifact.to_str().expect("UTF-8 test path");
+    let artifact_csv = env.run(&artifact_csv_args);
+    assert_eq!(code(&artifact_csv), 0, "{}", stderr(&artifact_csv));
+    assert_eq!(csv.stdout, artifact_csv.stdout);
+    let csv_text = String::from_utf8(csv.stdout).expect("UTF-8 CSV");
+    assert!(csv_text.starts_with("record,view,dependent,distance,confidence,seed,edge_index,from,to,edge_confidence,edge_kind,line,supporting_file_edges,message\r\n"));
+    let witnesses: Vec<_> = csv_text
+        .lines()
+        .filter(|line| line.starts_with("witness,file,"))
+        .collect();
+    assert_eq!(witnesses.len(), 3);
+    assert!(witnesses[1].contains(",2,"));
+    assert!(witnesses[2].contains(",2,src/middle.ts,src/base.ts,"));
+    assert!(csv_text.contains("unobserved changed paths: 1 of 2"));
+    assert!(csv_text.contains("Empty or partial results are not proof of no impact."));
+
+    let mut html_args = artifact_csv_args;
+    html_args[5] = r#"src/<mark & "local">.ts"#;
+    html_args[7] = "html";
+    let html = env.run(&html_args);
+    assert_eq!(code(&html), 0, "{}", stderr(&html));
+    let html = stdout(&html);
+    assert!(html.starts_with("<!doctype html>"));
+    assert!(html.contains("Content-Security-Policy"));
+    assert!(html.contains("default-src &#39;none&#39;"));
+    assert!(html.contains("src/&lt;mark &amp; &quot;local&quot;&gt;.ts"));
+    assert!(!html.contains(r#"<mark & "local">"#));
+    assert!(!html.contains("<script src="));
+    assert!(!html.contains("href=\"https://"));
+    assert!(html.contains("Explicit changed paths on the selected snapshot"));
+    assert!(html.contains("Missing or partial observations do not establish no impact"));
+    assert!(html.contains("File impact"));
+    assert!(html.contains("tests/use.test.ts"));
+    assert!(html.contains("src/middle.ts"));
 }
 
 #[test]
@@ -1032,4 +1083,489 @@ fn impact_git_mode_checks_clean_exact_head_and_handles_removed_paths() {
     assert_eq!(code(&dirty), 3);
     assert!(stderr(&dirty).contains("clean worktree"));
     assert!(dirty.stdout.is_empty());
+}
+
+#[test]
+fn impact_git_reports_rename_provenance_without_baseline_edges() {
+    if !git_available() {
+        return;
+    }
+    let env = Env::new();
+    let git = GitRepo::new();
+    let old = "src/\u{65e7}.ts";
+    git.write(old, "export const renamed = 100;\n");
+    let copy_source = "src/template.ts";
+    let copy_target = "src/template-copy.ts";
+    let copy_contents = "export const unmodifiedTemplate = 'copied without modifying source';\n";
+    git.write(copy_source, copy_contents);
+    git.write(
+        "src/use.ts",
+        "import { renamed } from './new';\nconsole.log(renamed);\n",
+    );
+    let story = (0..30)
+        .map(|i| format!("export const original{i} = {i};\n"))
+        .collect::<String>();
+    git.write("src/story-old.ts", &story);
+    git.write(
+        "src/delete.ts",
+        "export const discard = 'old unmatched contents';\n",
+    );
+    git.commit(
+        "baseline",
+        "Ada",
+        "ada@example.invalid",
+        "2024-01-01T00:00:00Z",
+    );
+    std::fs::rename(git.path().join(old), git.path().join("src/new.ts")).expect("rename");
+    std::fs::remove_file(git.path().join("src/story-old.ts")).expect("remove old story");
+    git.write("src/story-new.ts", &(story + "export const extra = 101;\n"));
+    std::fs::remove_file(git.path().join("src/delete.ts")).expect("remove standalone");
+    git.write("src/added.ts", "console.log(789900);\n");
+    git.write(copy_target, copy_contents);
+    git.commit(
+        "changed",
+        "Ada",
+        "ada@example.invalid",
+        "2024-01-02T00:00:00Z",
+    );
+
+    let args = [
+        "impact",
+        git.path().to_str().expect("UTF-8 path"),
+        "--git-base",
+        "HEAD^",
+        "--format",
+        "json",
+        "--no-store",
+    ];
+    let out = env.run(&args);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("impact diff JSON");
+    assert_eq!(doc["schemaVersion"], 1);
+    assert_eq!(
+        doc["changeSource"]["renameDetection"],
+        serde_json::json!({
+            "similarityThresholdPercent": 50,
+            "inexactCandidateLimit": 256,
+            "inexactPhaseCompletion": "unknown",
+            "absenceProvesNoRename": false,
+        })
+    );
+    let mut markdown_args = args;
+    markdown_args[5] = "markdown";
+    let markdown = env.run(&markdown_args);
+    assert_eq!(code(&markdown), 0, "{}", stderr(&markdown));
+    let markdown = String::from_utf8(markdown.stdout).expect("Markdown UTF-8");
+    assert!(markdown.contains("no reported rename does not prove no rename occurred"));
+    let records = doc["changeSource"]["records"]
+        .as_array()
+        .expect("Git provenance");
+    assert!(records.iter().any(|r| r["kind"] == "renamed"
+        && r["oldPath"] == old
+        && r["newPath"] == "src/new.ts"
+        && r["similarity"] == 100));
+    assert!(records.iter().any(|r| r["kind"] == "renamed"
+        && r["oldPath"] == "src/story-old.ts"
+        && r["newPath"] == "src/story-new.ts"
+        && matches!(r["similarity"].as_u64(), Some(50..=99))));
+    assert!(
+        records
+            .iter()
+            .any(|r| r["kind"] == "deleted" && r["path"] == "src/delete.ts")
+    );
+    assert!(
+        records
+            .iter()
+            .any(|r| r["kind"] == "added" && r["path"] == "src/added.ts")
+    );
+    assert_eq!(records.len(), 5, "exact committed change set");
+    assert!(
+        records
+            .iter()
+            .any(|r| r["kind"] == "added" && r["path"] == copy_target)
+    );
+    let changes = doc["changes"].as_array().expect("HEAD evidence");
+    assert!(!changes.iter().any(|r| r["path"] == copy_source));
+    for new_path in ["src/new.ts", "src/story-new.ts", copy_target] {
+        let new_row = changes
+            .iter()
+            .find(|r| r["path"] == new_path)
+            .expect("new endpoint evidence");
+        assert_eq!(new_row["observation"], "in-inventory");
+    }
+    for old_path in [old, "src/story-old.ts"] {
+        let old_row = changes
+            .iter()
+            .find(|r| r["path"] == old_path)
+            .expect("old endpoint evidence");
+        assert_eq!(old_row["observation"], "unobserved");
+    }
+    let consumer = doc["files"]["dependents"]
+        .as_array()
+        .expect("dependents")
+        .iter()
+        .find(|r| r["id"] == "src/use.ts")
+        .expect("direct consumer at HEAD");
+    assert_eq!(consumer["kind"], "direct");
+    assert_eq!(consumer["seed"], "src/new.ts");
+    assert_eq!(consumer["distance"], 1);
+    let witness = consumer["witness"].as_array().expect("direct chain");
+    assert_eq!(witness.len(), 1);
+    assert_eq!(witness[0]["from"], "src/use.ts");
+    assert_eq!(witness[0]["to"], "src/new.ts");
+}
+
+#[test]
+fn compare_architecture_edges_reads_only_two_local_artifacts_and_keeps_default_compare() {
+    use repodna_core::model::{
+        SectionStatus,
+        architecture::{EdgeKind, FileEdge},
+        artifact::RepositoryDna,
+    };
+    let env = Env::new();
+    let mut before = RepositoryDna::new(Default::default(), Default::default());
+    before.architecture.status = SectionStatus::Analyzed;
+    before.structure.status = SectionStatus::Analyzed;
+    before.architecture.file_edges.push(FileEdge {
+        from: "src/consumer.ts".into(),
+        to: "src/dependency.ts".into(),
+        kind: EdgeKind::Import,
+        line: 4,
+        confidence: repodna_core::confidence::Confidence::High,
+        specifier: None,
+    });
+    let mut after = RepositoryDna::new(Default::default(), Default::default());
+    after.architecture.status = SectionStatus::Partial;
+    let a = env.work("before.json");
+    let b = env.work("after.json");
+    repodna_core::io::write_artifact(&a, &before, false).unwrap();
+    repodna_core::io::write_artifact(&b, &after, false).unwrap();
+    let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+    let out = env.run(&["compare", a, b, "--architecture-edges", "--format", "json"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["schemaVersion"], 1);
+    assert_eq!(doc["edges"][0]["from"], "src/consumer.ts");
+    assert_eq!(doc["edges"][0]["to"], "src/dependency.ts");
+    assert_eq!(doc["edges"][0]["disposition"], "notObservedAfter");
+    let ordinary = env.run(&["compare", a, b, "--format", "json"]);
+    assert_eq!(code(&ordinary), 0, "{}", stderr(&ordinary));
+    let ordinary: serde_json::Value = serde_json::from_slice(&ordinary.stdout).unwrap();
+    assert!(ordinary.get("beforeCoverage").is_none());
+    for invalid in [
+        env.run(&["compare", a, b, "--architecture-edges"]),
+        env.run(&[
+            "compare",
+            a,
+            b,
+            "--architecture-edges",
+            "--format",
+            "json",
+            "--privacy",
+            "public",
+        ]),
+        env.run(&[
+            "compare",
+            "https://example.invalid/repo",
+            b,
+            "--architecture-edges",
+            "--format",
+            "json",
+        ]),
+    ] {
+        assert_ne!(code(&invalid), 0);
+        assert!(invalid.stdout.is_empty());
+    }
+}
+
+#[test]
+fn architecture_rules_are_explicit_and_never_claim_a_pass_without_observations() {
+    let env = Env::new();
+    let snapshot = env.work("partial.json");
+    let rules = env.work("boundaries.json");
+    let mut dna =
+        repodna_core::model::artifact::RepositoryDna::new(Default::default(), Default::default());
+    dna.architecture.status = repodna_core::model::SectionStatus::Partial;
+    repodna_core::io::write_artifact(&snapshot, &dna, false).unwrap();
+    std::fs::write(
+        &rules,
+        r#"[{
+        "id":"no-ui-db","dependent":"ui","dependency":"db","minimumConfidence":"medium"
+    }]"#,
+    )
+    .unwrap();
+    let snapshot = snapshot.to_str().unwrap();
+    let rules_arg = rules.to_str().unwrap();
+    let default = env.run(&["architecture", snapshot, "--format", "json"]);
+    assert_eq!(code(&default), 0, "{}", stderr(&default));
+    let default: serde_json::Value = serde_json::from_slice(&default.stdout).unwrap();
+    assert!(default.get("architecture").is_some());
+    let opted = env.run(&[
+        "architecture",
+        snapshot,
+        "--format",
+        "json",
+        "--rules-file",
+        rules_arg,
+    ]);
+    assert_eq!(code(&opted), 0, "{}", stderr(&opted));
+    let opted: serde_json::Value = serde_json::from_slice(&opted.stdout).unwrap();
+    assert_eq!(opted["rules"][0]["rule"]["id"], "no-ui-db");
+    assert_eq!(opted["rules"][0]["outcome"], "endpointNotObserved");
+    assert!(opted["rules"][0]["evidence"].is_null());
+    let private = env.run(&[
+        "architecture",
+        snapshot,
+        "--format",
+        "json",
+        "--privacy",
+        "public",
+        "--rules-file",
+        rules_arg,
+    ]);
+    assert_ne!(code(&private), 0);
+    assert!(private.stdout.is_empty());
+    std::fs::write(&rules, vec![b' '; 65_537]).unwrap();
+    let oversized = env.run(&[
+        "architecture",
+        snapshot,
+        "--format",
+        "json",
+        "--rules-file",
+        rules_arg,
+    ]);
+    assert_ne!(code(&oversized), 0);
+    assert!(stderr(&oversized).contains("64 KiB"));
+}
+
+#[test]
+fn architecture_observations_reports_separate_graph_and_workspace_coverage() {
+    let env = Env::new();
+    let root = env.work("observations");
+    sample_repo(&root, true);
+    let target = root.to_str().expect("UTF-8 fixture path");
+    let output = env.run(&["architecture", target, "--observations", "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("report JSON");
+    assert_eq!(report["schemaVersion"], 1);
+    assert_eq!(report["graph"]["schemaVersion"], 1);
+    assert_eq!(report["workspace"]["schemaVersion"], 1);
+    assert_eq!(report["workspace"]["exclusionsEvaluated"], false);
+    assert!(report["graph"]["modules"].is_array());
+    assert!(report["workspace"]["roots"].is_array());
+}
+
+#[test]
+fn architecture_observations_rejects_report_modes_before_loading_target() {
+    let env = Env::new();
+    for extra in [
+        vec!["--format", "text"],
+        vec!["--format", "json", "--privacy", "public"],
+        vec!["--format", "json", "--rules-file", "not-read.json"],
+    ] {
+        let mut args = vec!["architecture", "not-read", "--observations"];
+        args.extend(extra);
+        let output = env.run(&args);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(
+            stderr(&output).contains("--observations"),
+            "{}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn architecture_cargo_bindings_only_use_a_live_same_scan() {
+    let env = Env::new();
+    let root = env.work("cargo-workspace");
+    write_tree(
+        &root,
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            (
+                "a/Cargo.toml",
+                "[package]\nname='a'\nversion='0.1.0'\n[dependencies]\nb={path='../b'}\n",
+            ),
+            ("b/Cargo.toml", "[package]\nname='b'\nversion='0.1.0'\n"),
+            ("a/src/lib.rs", "pub fn a() {}"),
+            ("b/src/lib.rs", "pub fn b() {}"),
+        ],
+    );
+    let target = root.to_str().unwrap();
+    let live = env.run(&["architecture", target, "--observations", "--format", "json"]);
+    assert!(live.status.success(), "{}", stderr(&live));
+    let json: serde_json::Value = serde_json::from_slice(&live.stdout).unwrap();
+    assert_eq!(json["cargoStatus"], "captured");
+    let row = &json["cargoBindings"]["rows"][0];
+    assert_eq!(row["sourceManifest"], "a/Cargo.toml");
+    assert!(
+        row["sourceModule"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
+    assert_eq!(
+        row["observation"]["recordedCandidate"]["manifest"],
+        "b/Cargo.toml"
+    );
+    assert!(!stdout(&live).contains("../b"));
+
+    let scan = env.run(&["analyze", target, "--format", "json", "--no-store", "-q"]);
+    assert!(scan.status.success(), "{}", stderr(&scan));
+    let path = env.work("cargo-observations-artifact.json");
+    std::fs::write(&path, scan.stdout).unwrap();
+    let saved = env.run(&[
+        "architecture",
+        path.to_str().unwrap(),
+        "--observations",
+        "--format",
+        "json",
+    ]);
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    let json: serde_json::Value = serde_json::from_slice(&saved.stdout).unwrap();
+    assert_eq!(json["sourceKind"], "saved_artifact");
+    assert_eq!(json["cargoStatus"], "unavailable");
+    assert!(json["cargoBindings"].is_null());
+}
+
+#[test]
+fn timeline_preserves_machine_and_human_recent_movement_scope() {
+    use repodna_core::model::{
+        SectionStatus,
+        artifact::RepositoryDna,
+        insights::{
+            HistoricalDirectoryMovement, HistoricalDirectoryMovements, HistoricalRenameWitness,
+            RecentChanges,
+        },
+    };
+    use repodna_core::time::Timestamp;
+
+    let env = Env::new();
+    let legacy = env.work("timeline-legacy.json");
+    let captured = env.work("timeline-captured.json");
+    let mut dna = RepositoryDna::new(Default::default(), Default::default());
+    dna.evolution.status = SectionStatus::Analyzed;
+    repodna_core::io::write_artifact(&legacy, &dna, false).unwrap();
+
+    let date = Timestamp::from_unix(1_700_000_000);
+    dna.insights.recent_changes = Some(RecentChanges {
+        window_days: 30,
+        until: Some(date),
+        directory_movements: Some(HistoricalDirectoryMovements {
+            history_truncated: true,
+            projection_truncated: false,
+            groups: vec![HistoricalDirectoryMovement {
+                revision: "1".repeat(40),
+                date,
+                from_directory: "private-before".into(),
+                to_directory: "private-after".into(),
+                observed_renames: 1,
+                witnesses: vec![HistoricalRenameWitness {
+                    from: "private-before/a.rs".into(),
+                    to: "private-after/a.rs".into(),
+                }],
+            }],
+        }),
+        ..RecentChanges::default()
+    });
+    repodna_core::io::write_artifact(&captured, &dna, false).unwrap();
+    let legacy = legacy.to_str().expect("UTF-8 fixture path");
+    let captured = captured.to_str().expect("UTF-8 fixture path");
+
+    let output = env.run(&["timeline", captured, "--format", "json"]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let recent = &value["recentDirectoryMovements"];
+    assert_eq!(recent["windowDays"], 30);
+    assert_eq!(recent["evidence"]["historyTruncated"], true);
+    assert_eq!(recent["evidence"]["groups"][0]["observedRenames"], 1);
+    assert_eq!(
+        recent["evidence"]["groups"][0]["witnesses"][0]["from"],
+        "private-before/a.rs"
+    );
+    assert!(value.get("evolution").is_some());
+
+    let markdown = env.run(&["timeline", captured, "--format", "markdown"]);
+    assert_eq!(code(&markdown), 0, "{}", stderr(&markdown));
+    let markdown = String::from_utf8(markdown.stdout).unwrap();
+    assert!(markdown.contains("Observed file moves between directories"));
+    assert!(markdown.contains("private-before"));
+
+    for args in [
+        vec!["timeline", legacy, "--format", "json"],
+        vec![
+            "timeline",
+            captured,
+            "--format",
+            "json",
+            "--privacy",
+            "share",
+        ],
+        vec![
+            "timeline",
+            captured,
+            "--format",
+            "json",
+            "--privacy",
+            "public",
+        ],
+    ] {
+        let output = env.run(&args);
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(data.get("evolution").is_some());
+        assert!(data.get("recentDirectoryMovements").is_none());
+        assert!(
+            !String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("private-before")
+        );
+    }
+}
+
+#[test]
+fn architecture_npm_pairs_reports_observed_siblings_only_on_local_scan() {
+    let env = Env::new();
+    let root = env.work("npm-siblings");
+    write_tree(
+        &root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"app","version":"1","dependencies":{"a":"unique-literal"}}"#,
+            ),
+            (
+                "package-lock.json",
+                r#"{"lockfileVersion":3,"packages":{"":{"name":"app","version":"1","dependencies":{"a":"unique-literal"}}}}"#,
+            ),
+            ("index.js", "export const a = 1;"),
+        ],
+    );
+    let target = root.to_str().unwrap();
+    let live = env.run(&["architecture", target, "--observations", "--format", "json"]);
+    assert!(live.status.success(), "{}", stderr(&live));
+    let report: serde_json::Value = serde_json::from_slice(&live.stdout).unwrap();
+    let pair = &report["npmDeclarationPairs"]["pairs"][0];
+    assert_eq!(pair["observedLock"], "package-lock.json");
+    assert_eq!(pair["competingCoverage"], "unknownOutsideObservedInputs");
+    assert_eq!(
+        pair["coverage"]["rows"][0]["outcome"],
+        "sameRecordedRequest"
+    );
+    assert!(!stdout(&live).contains("unique-literal"));
+    let scan = env.run(&["analyze", target, "--format", "json", "--no-store", "-q"]);
+    assert!(scan.status.success(), "{}", stderr(&scan));
+    let path = env.work("npm-siblings-artifact.json");
+    std::fs::write(&path, scan.stdout).unwrap();
+    let saved = env.run(&[
+        "architecture",
+        path.to_str().unwrap(),
+        "--observations",
+        "--format",
+        "json",
+    ]);
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    let report: serde_json::Value = serde_json::from_slice(&saved.stdout).unwrap();
+    assert_eq!(report["npmDeclarationPairs"]["status"], "unavailable");
 }

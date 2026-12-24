@@ -1,0 +1,8 @@
+.impact-view .impact-path { white-space: normal; overflow-wrap: anywhere; }
+.impact-view .impact-rows { display: grid; gap: .65rem; padding-inline-start: 1.45rem; }
+.impact-view .impact-rows li { overflow-wrap: anywhere; }
+.impact-view .impact-rows summary { cursor: pointer; }
+.impact-view .impact-rows details > p { margin-inline-start: .65rem; }
+.impact-view .impact-pager { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.impact-view .impact-witness { display: grid; gap: .4rem; }
+.impact-view input[type="file"] { max-inline-size: 100%; margin-block: .45rem; }

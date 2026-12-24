@@ -629,6 +629,7 @@ mod tests {
             tool: "npm-workspaces".into(),
             manifest: "package.json".into(),
             members: vec!["packages/*".into()],
+            cargo_excludes: None,
         });
         assert_eq!(
             description(&monorepo),
