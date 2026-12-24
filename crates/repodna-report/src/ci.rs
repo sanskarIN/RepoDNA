@@ -3,6 +3,7 @@
 //! RepoDNA findings are analysis signals, not formal guarantees; the policy only turns the
 //! signals a team chooses into a failing exit status.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use repodna_core::finding::Finding;
@@ -68,8 +69,35 @@ pub struct CiChanges {
     pub introduced: Vec<CiFindingChange>,
     /// Active baseline finding IDs absent among active current findings.
     pub resolved: Vec<CiFindingChange>,
+    /// Previously active finding IDs whose current active severity increased, when requested.
+    pub escalated: Option<Vec<CiFindingEscalation>>,
     /// Module impact, absent unless both snapshots have architecture results.
     pub architecture: Option<CiArchitectureImpact>,
+}
+
+/// Snapshot evidence for a stable finding with increased severity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiFindingEscalation {
+    /// Current finding evidence.
+    pub current: CiFindingChange,
+    /// Highest active severity recorded for the same ID in the baseline.
+    pub baseline_severity: Severity,
+}
+
+impl CiChanges {
+    /// Annotation/export scope: introduced and (when enabled) escalated active findings.
+    pub fn eligible_findings(&self) -> Cow<'_, [CiFindingChange]> {
+        match &self.escalated {
+            Some(escalated) if !escalated.is_empty() => Cow::Owned(
+                self.introduced
+                    .iter()
+                    .cloned()
+                    .chain(escalated.iter().map(|row| row.current.clone()))
+                    .collect(),
+            ),
+            _ => Cow::Borrowed(&self.introduced),
+        }
+    }
 }
 
 /// A directed relationship between two modules.
@@ -111,7 +139,9 @@ pub struct CiArchitectureImpact {
 /// artifacts can contain duplicate IDs with conflicting severity or metadata;
 /// preferring the highest severity prevents input ordering from hiding a policy
 /// failure. Equal-severity ties use a stable, documented field ordering.
-fn unique_findings<'a>(findings: impl IntoIterator<Item = &'a Finding>) -> Vec<&'a Finding> {
+pub(crate) fn unique_findings<'a>(
+    findings: impl IntoIterator<Item = &'a Finding>,
+) -> Vec<&'a Finding> {
     let mut by_id: BTreeMap<&str, &Finding> = BTreeMap::new();
     for finding in findings {
         by_id
@@ -130,16 +160,20 @@ fn unique_findings<'a>(findings: impl IntoIterator<Item = &'a Finding>) -> Vec<&
     by_id.into_values().collect()
 }
 
+fn finding_change(finding: &Finding) -> CiFindingChange {
+    CiFindingChange {
+        id: finding.id.clone(),
+        rule: finding.rule.clone(),
+        severity: finding.severity,
+        title: finding.title.clone(),
+        paths: finding.paths.clone(),
+    }
+}
+
 fn changed_findings<'a>(findings: impl IntoIterator<Item = &'a Finding>) -> Vec<CiFindingChange> {
     let mut changes: Vec<_> = unique_findings(findings)
         .into_iter()
-        .map(|finding| CiFindingChange {
-            id: finding.id.clone(),
-            rule: finding.rule.clone(),
-            severity: finding.severity,
-            title: finding.title.clone(),
-            paths: finding.paths.clone(),
-        })
+        .map(finding_change)
         .collect();
     changes.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.id.cmp(&b.id)));
     changes
@@ -319,6 +353,25 @@ pub fn evaluate(
     baseline: Option<&RepositoryDna>,
     policy: CiPolicy,
 ) -> CiOutcome {
+    evaluate_baseline_policy(dna, baseline, policy, false)
+}
+
+/// Extends a new-only policy to stable active IDs whose severity increased.
+/// The option has no effect without a baseline and a new-only policy.
+pub fn evaluate_including_escalated(
+    dna: &RepositoryDna,
+    baseline: &RepositoryDna,
+    policy: CiPolicy,
+) -> CiOutcome {
+    evaluate_baseline_policy(dna, Some(baseline), policy, policy.new_only)
+}
+
+fn evaluate_baseline_policy(
+    dna: &RepositoryDna,
+    baseline: Option<&RepositoryDna>,
+    policy: CiPolicy,
+    include_escalated: bool,
+) -> CiOutcome {
     let active: Vec<_> = dna.findings.iter().filter(|f| !f.is_suppressed()).collect();
     // Suppressed baseline findings are not active; reactivating one is an
     // introduced finding and must be eligible for --new-only policy checks.
@@ -341,6 +394,22 @@ pub fn evaluate(
     } else {
         Vec::new()
     };
+    let escalated = baseline.filter(|_| include_escalated).map(|baseline| {
+        let before: BTreeMap<_, _> =
+            unique_findings(baseline.findings.iter().filter(|f| !f.is_suppressed()))
+                .into_iter()
+                .map(|finding| (finding.id.as_str(), finding.severity))
+                .collect();
+        let mut rows: Vec<_> = unique_findings(active.iter().copied())
+            .into_iter()
+            .filter_map(|finding| {
+                let baseline_severity = *before.get(finding.id.as_str())?;
+                (finding.severity > baseline_severity).then_some((finding, baseline_severity))
+            })
+            .collect();
+        rows.sort_by(|(a, _), (b, _)| b.severity.cmp(&a.severity).then_with(|| a.id.cmp(&b.id)));
+        rows
+    });
     let count = |severity: Severity| active.iter().filter(|f| f.severity == severity).count();
     let mut values = vec![("Repository".to_owned(), dna.identity.name.clone())];
     if let Some(revision) = &dna.analysis_metadata.revision {
@@ -369,6 +438,14 @@ pub fn evaluate(
             files,
             introduced: changed_findings(new.iter().copied()),
             resolved: changed_findings(resolved),
+            escalated: escalated.as_ref().map(|rows| {
+                rows.iter()
+                    .map(|(finding, baseline_severity)| CiFindingEscalation {
+                        current: finding_change(finding),
+                        baseline_severity: *baseline_severity,
+                    })
+                    .collect()
+            }),
             architecture,
         })
     } else {
@@ -441,10 +518,20 @@ pub fn evaluate(
             "Resolved findings".to_owned(),
             changes.resolved.len().to_string(),
         ));
+        if let Some(escalated) = &changes.escalated {
+            values.push((
+                "Severity escalations".to_owned(),
+                escalated.len().to_string(),
+            ));
+        }
     }
 
     let considered = if policy.new_only && baseline.is_some() {
-        new
+        let mut eligible = new;
+        if let Some(escalated) = escalated {
+            eligible.extend(escalated.into_iter().map(|(finding, _)| finding));
+        }
+        eligible
     } else {
         active
     };
@@ -587,6 +674,19 @@ pub fn markdown(outcome: &CiOutcome) -> String {
             "Resolved findings",
             changes.resolved.iter().map(review_finding_entry),
         );
+        if let Some(escalated) = &changes.escalated {
+            markdown_entries(
+                &mut out,
+                "Severity escalations",
+                escalated.iter().map(|row| {
+                    format!(
+                        "{} (baseline severity: {})",
+                        review_finding_entry(&row.current),
+                        row.baseline_severity.label()
+                    )
+                }),
+            );
+        }
         if let Some(architecture) = &changes.architecture {
             markdown_entries(
                 &mut out,
@@ -682,6 +782,18 @@ pub fn json(outcome: &CiOutcome) -> serde_json::Value {
                 "resolved": changes.resolved.iter().map(finding_json).collect::<Vec<_>>(),
             }
         });
+        if let Some(escalated) = &changes.escalated {
+            result["changes"]["findings"]["escalated"] = serde_json::json!(
+                escalated
+                    .iter()
+                    .map(|row| {
+                        let mut current = finding_json(&row.current);
+                        current["baselineSeverity"] = serde_json::json!(row.baseline_severity);
+                        current
+                    })
+                    .collect::<Vec<_>>()
+            );
+        }
         if let Some(architecture) = &changes.architecture {
             let edge_json = |edge: &CiModuleEdge| {
                 serde_json::json!({
@@ -859,6 +971,7 @@ mod tests {
                     paths: vec!["src/file-00.rs".to_owned()],
                 }],
                 resolved: Vec::new(),
+                escalated: None,
                 architecture: Some(CiArchitectureImpact {
                     file_owners: Vec::new(),
                     touched_modules: vec!["core".to_owned()],
@@ -1382,6 +1495,153 @@ mod tests {
         let outcome = evaluate(&current, Some(&baseline), CiPolicy::default());
         assert_eq!(outcome.changes.as_ref().unwrap().introduced.len(), 1);
         assert!(text(&outcome).contains("New findings"));
+    }
+
+    #[test]
+    fn escalated_policy_compares_maximum_active_severity_and_keeps_legacy_output() {
+        let mut suppressed_critical = finding("raised", Severity::Critical);
+        suppressed_critical.suppressed = Some(repodna_core::finding::Suppression {
+            reason: "Old suppression".to_owned(),
+            source: "repodna.toml".to_owned(),
+        });
+        let baseline = artifact(
+            vec![
+                finding("raised", Severity::Info),
+                finding("raised", Severity::Attention),
+                suppressed_critical,
+                finding("held", Severity::Warning),
+                finding("lowered", Severity::Critical),
+                finding("absent", Severity::Warning),
+            ],
+            &[],
+        );
+        let current = artifact(
+            vec![
+                finding("raised", Severity::Info),
+                finding("raised", Severity::Warning),
+                finding("held", Severity::Info),
+                finding("held", Severity::Warning),
+                finding("lowered", Severity::Warning),
+                finding("new", Severity::Info),
+            ],
+            &[],
+        );
+        let policy = CiPolicy {
+            fail_on: Some(Severity::Warning),
+            new_only: true,
+        };
+        let old = evaluate(&current, Some(&baseline), policy);
+        assert!(!old.failed);
+        assert!(json(&old)["changes"]["findings"].get("escalated").is_none());
+        assert!(!markdown(&old).contains("Severity escalations"));
+
+        let delta = evaluate_including_escalated(&current, &baseline, policy);
+        let data = json(&delta);
+        let changes = delta.changes.as_ref().expect("baseline comparison");
+        assert_eq!(changes.introduced.len(), 1);
+        assert_eq!(changes.resolved.len(), 1);
+        assert_eq!(
+            delta.failing,
+            vec![(Severity::Warning, "Cycle raised".to_owned())]
+        );
+        assert_eq!(
+            data["changes"]["findings"]["escalated"][0]["severity"],
+            "warning"
+        );
+        assert_eq!(
+            data["changes"]["findings"]["escalated"][0]["baselineSeverity"],
+            "attention"
+        );
+        assert_eq!(data["summary"]["Severity escalations"], "1");
+        assert!(markdown(&delta).contains("baseline severity: Attention"));
+
+        let eligible = changes.eligible_findings();
+        assert_eq!(eligible.len(), 2);
+        let annotations =
+            github_annotations_for_changes(&current, Severity::Warning, Some(eligible.as_ref()));
+        assert_eq!(annotations.len(), 1);
+        assert!(annotations[0].contains("Cycle raised"));
+        let sarif = crate::sarif::sarif_for_eligible_changes(&current, eligible.as_ref());
+        let results = sarif["runs"][0]["results"]
+            .as_array()
+            .expect("SARIF results");
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["message"]["text"], "Cycle raised");
+        assert_eq!(results[0]["level"], "warning");
+        assert_eq!(results[1]["message"]["text"], "Cycle new");
+
+        let unscoped = evaluate_including_escalated(
+            &current,
+            &baseline,
+            CiPolicy {
+                new_only: false,
+                ..policy
+            },
+        );
+        assert_eq!(
+            unscoped,
+            evaluate(
+                &current,
+                Some(&baseline),
+                CiPolicy {
+                    new_only: false,
+                    ..policy
+                }
+            )
+        );
+
+        let mut reversed_current = current.clone();
+        reversed_current.findings.reverse();
+        let mut reversed_baseline = baseline.clone();
+        reversed_baseline.findings.reverse();
+        assert_eq!(
+            data,
+            json(&evaluate_including_escalated(
+                &reversed_current,
+                &reversed_baseline,
+                policy
+            ))
+        );
+    }
+
+    #[test]
+    fn escalated_policy_handles_empty_delta_and_observed_suppressions() {
+        let mut old_suppressed = finding("reactivated", Severity::Critical);
+        let mut new_suppressed = finding("suppressed-now", Severity::Critical);
+        let suppression = repodna_core::finding::Suppression {
+            reason: "Reviewed".to_owned(),
+            source: "repodna.toml".to_owned(),
+        };
+        old_suppressed.suppressed = Some(suppression.clone());
+        new_suppressed.suppressed = Some(suppression);
+        let baseline = artifact(
+            vec![old_suppressed, finding("suppressed-now", Severity::Info)],
+            &[],
+        );
+        let current = artifact(
+            vec![finding("reactivated", Severity::Warning), new_suppressed],
+            &[],
+        );
+        let policy = CiPolicy {
+            fail_on: Some(Severity::Critical),
+            new_only: true,
+        };
+        let delta = evaluate_including_escalated(&current, &baseline, policy);
+        let changes = delta.changes.as_ref().unwrap();
+        assert_eq!(changes.escalated, Some(Vec::new()));
+        assert_eq!(
+            changes.introduced[0].id,
+            finding("reactivated", Severity::Warning).id
+        );
+        assert_eq!(
+            changes.resolved[0].id,
+            finding("suppressed-now", Severity::Info).id
+        );
+        assert!(!delta.failed);
+        assert_eq!(
+            json(&delta)["changes"]["findings"]["escalated"],
+            serde_json::json!([])
+        );
     }
 
     fn module(id: &str, path: &str) -> ModuleRecord {

@@ -13,6 +13,7 @@ pub mod remote_refs;
 pub mod report;
 pub mod serve;
 pub mod views;
+mod workspace_cargo;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

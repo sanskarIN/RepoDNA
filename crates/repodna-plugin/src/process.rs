@@ -70,6 +70,33 @@ fn read_limited(
     })
 }
 
+fn stop_reason(started: Instant, timeout: Duration, cancel: &CancellationToken) -> Option<Outcome> {
+    if cancel.is_cancelled() {
+        Some(Outcome::Cancelled)
+    } else if started.elapsed() >= timeout {
+        Some(Outcome::TimedOut)
+    } else {
+        None
+    }
+}
+
+fn wait_for_pipes(
+    started: Instant,
+    timeout: Duration,
+    cancel: &CancellationToken,
+    mut finished: impl FnMut() -> bool,
+) -> std::result::Result<(), Outcome> {
+    loop {
+        if let Some(outcome) = stop_reason(started, timeout, cancel) {
+            return Err(outcome);
+        }
+        if finished() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(20).min(timeout.saturating_sub(started.elapsed())));
+    }
+}
+
 /// Runs `command` in `directory`, writing `input` to its standard input.
 pub fn run(
     command: &[String],
@@ -78,6 +105,10 @@ pub fn run(
     limits: Limits,
     cancel: &CancellationToken,
 ) -> Outcome {
+    let started = Instant::now();
+    if let Some(outcome) = stop_reason(started, limits.timeout, cancel) {
+        return outcome;
+    }
     let Some((program, args)) = command.split_first() else {
         return Outcome::Failed("no command".to_owned());
     };
@@ -121,32 +152,48 @@ pub fn run(
         .map(|out| read_limited(out, limits.max_output_bytes));
     let stderr = child.stderr.take().map(|err| read_limited(err, MAX_STDERR));
 
-    let started = Instant::now();
     let status = loop {
+        if let Some(outcome) = stop_reason(started, limits.timeout, cancel) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return outcome;
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
-            Err(error) => return Outcome::Failed(error.to_string()),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Outcome::Failed(error.to_string());
+            }
         }
-        let cancelled = cancel.is_cancelled();
-        if cancelled || started.elapsed() >= limits.timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return if cancelled {
-                Outcome::Cancelled
-            } else {
-                Outcome::TimedOut
-            };
-        }
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(
+            Duration::from_millis(20).min(limits.timeout.saturating_sub(started.elapsed())),
+        );
     };
-    let _ = writer.join();
-    let (output, exceeded) = stdout
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    let (errors, _) = stderr
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
+    // An exited parent does not establish EOF in each stdio worker. Never
+    // block on a join beyond the same run deadline. This is not a process-tree
+    // sandbox: an unfinished worker is detached and can exit when its pipe closes.
+    if let Err(outcome) = wait_for_pipes(started, limits.timeout, cancel, || {
+        writer.is_finished()
+            && stdout.as_ref().is_none_or(|handle| handle.is_finished())
+            && stderr.as_ref().is_none_or(|handle| handle.is_finished())
+    }) {
+        return outcome;
+    }
+    if writer.join().is_err() {
+        return Outcome::Failed("plugin input worker did not finish normally".to_owned());
+    }
+    let (output, exceeded) = match stdout.map(|handle| handle.join()).transpose() {
+        Ok(result) => result.unwrap_or_default(),
+        Err(_) => {
+            return Outcome::Failed("plugin output worker did not finish normally".to_owned());
+        }
+    };
+    let (errors, _) = match stderr.map(|handle| handle.join()).transpose() {
+        Ok(result) => result.unwrap_or_default(),
+        Err(_) => return Outcome::Failed("plugin error worker did not finish normally".to_owned()),
+    };
     let error_text = crate::protocol::clean(&String::from_utf8_lossy(&errors), 500);
     if !status.success() {
         return Outcome::Failed(if error_text.is_empty() {
@@ -162,6 +209,38 @@ pub fn run(
         ));
     }
     Outcome::Success(String::from_utf8_lossy(&output).into_owned())
+}
+
+#[cfg(test)]
+mod pipe_deadline_tests {
+    use super::*;
+
+    #[test]
+    fn finished_workers_return_without_waiting() {
+        assert_eq!(
+            wait_for_pipes(
+                Instant::now(),
+                Duration::from_secs(1),
+                &CancellationToken::new(),
+                || true
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn workers_do_not_override_expired_or_cancelled_run() {
+        let token = CancellationToken::new();
+        assert_eq!(
+            wait_for_pipes(Instant::now(), Duration::ZERO, &token, || false),
+            Err(Outcome::TimedOut)
+        );
+        token.cancel();
+        assert_eq!(
+            wait_for_pipes(Instant::now(), Duration::from_secs(1), &token, || true),
+            Err(Outcome::Cancelled)
+        );
+    }
 }
 
 #[cfg(all(test, unix))]

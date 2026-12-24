@@ -1,0 +1,6 @@
+.history-evidence-literal { white-space: normal; overflow-wrap: anywhere; }
+.history-evidence-item { padding-block: .55rem; overflow-wrap: anywhere; }
+.history-evidence-item summary { cursor: pointer; }
+.history-evidence-item + .history-evidence-item { border-block-start: 1px solid var(--line); }
+.history-evidence-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .55rem; }
+.history-evidence-metrics dd { margin-inline-start: 0; }

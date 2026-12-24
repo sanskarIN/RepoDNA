@@ -421,6 +421,263 @@ pub(super) fn time_machine(blocks: &mut Blocks, dna: &RepositoryDna, options: Co
         }
         blocks.table(table);
     }
+    if !evolution.release_windows.is_empty() {
+        use repodna_core::model::evolution::ReleaseWindowStatus;
+        blocks.heading(3, "Recorded change activity between release tags", None);
+        blocks.text(
+            "Based on captured Git ancestry and recorded file changes. Merge commits have no file-change records here.",
+        );
+        for window in &evolution.release_windows {
+            let mut evidence = vec![
+                Inline::Code(window.from_tag.clone()),
+                Inline::Text(" to ".to_owned()),
+                Inline::Code(window.to_tag.clone()),
+                Inline::Text(": ".to_owned()),
+            ];
+            let outcome = match window.status {
+                ReleaseWindowStatus::Observed => counted(
+                    window.commits.unwrap_or(0) as u64,
+                    "captured commit",
+                    "captured commits",
+                ),
+                ReleaseWindowStatus::MissingAncestry => {
+                    "required tagged ancestry was not captured".to_owned()
+                }
+                ReleaseWindowStatus::DivergedOrReordered => {
+                    "the earlier-listed tag was not an ancestor".to_owned()
+                }
+                ReleaseWindowStatus::LimitExceeded => {
+                    "analysis limits prevented comparison".to_owned()
+                }
+            };
+            evidence.push(Inline::Text(outcome));
+            blocks.rich(evidence);
+            if let Some(dependencies) = &window.dependency_comparison {
+                use repodna_core::model::evolution::ReleaseDependencyStatus;
+                use repodna_core::model::insights::ChangeKind;
+                let observed_count = dependencies.changed_declarations.filter(|&count| {
+                    dependencies.status == ReleaseDependencyStatus::Observed
+                        && dependencies.changes.len() <= count
+                });
+                let detail = match (dependencies.status, observed_count) {
+                    (ReleaseDependencyStatus::Observed, Some(count)) => format!(
+                        "{} in the captured tag manifests. This is not package resolution.",
+                        counted(count as u64, "recorded declaration change", "recorded declaration changes"),
+                    ),
+                    (ReleaseDependencyStatus::Observed, None) =>
+                        "Dependency comparison count unavailable: captured evidence is incomplete or inconsistent.".to_owned(),
+                    (ReleaseDependencyStatus::SnapshotMissing, _) =>
+                        "No dependency comparison: an exact tagged snapshot was not sampled.".to_owned(),
+                    (ReleaseDependencyStatus::EvidenceUnavailable, _) =>
+                        "No dependency comparison: a sampled manifest inventory was incomplete.".to_owned(),
+                    (ReleaseDependencyStatus::LimitExceeded, _) =>
+                        "No dependency comparison: declaration observations exceeded the input limit.".to_owned(),
+                };
+                blocks.text(detail);
+                if let Some(count) = observed_count
+                    && !dependencies.changes.is_empty()
+                {
+                    let mut table = Table::new(&[
+                        "Package declaration",
+                        "Ecosystem",
+                        "Observation",
+                        "Manifest",
+                        "Earlier → later scopes",
+                    ]);
+                    table.omitted = count - dependencies.changes.len();
+                    for change in &dependencies.changes {
+                        let scopes = |scopes: Option<
+                            &[repodna_core::model::dependencies::DependencyScope],
+                        >| {
+                            use repodna_core::model::dependencies::DependencyScope;
+                            scopes.map_or_else(
+                                || "Not recorded".to_owned(),
+                                |scopes| {
+                                    scopes
+                                        .iter()
+                                        .map(|scope| match scope {
+                                            DependencyScope::Runtime => "runtime",
+                                            DependencyScope::Development => "development",
+                                            DependencyScope::Build => "build",
+                                            DependencyScope::Optional => "optional",
+                                            DependencyScope::Peer => "peer",
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                },
+                            )
+                        };
+                        let scoped = change.has_valid_scope_evidence();
+                        let shared_requirement_change = if scoped {
+                            change.shared_scope_requirements_changed
+                        } else {
+                            None
+                        };
+                        let observation = match (change.change, shared_requirement_change) {
+                            (ChangeKind::Added, _) => "Declaration added",
+                            (ChangeKind::Removed, _) => "Declaration removed",
+                            (ChangeKind::Changed, Some(true)) => {
+                                "Requirement changed within a shared scope"
+                            }
+                            (ChangeKind::Changed, Some(false)) => "Recorded scope changed",
+                            (ChangeKind::Changed, None) => "Recorded declaration changed",
+                        };
+                        let scope_note = if scoped {
+                            format!(
+                                "{} → {}",
+                                scopes(change.before_scopes.as_deref()),
+                                scopes(change.after_scopes.as_deref())
+                            )
+                        } else {
+                            "Not recorded".to_owned()
+                        };
+                        table.row(vec![
+                            code(change.name.clone()),
+                            plain(change.ecosystem.clone()),
+                            plain(observation),
+                            code(change.manifest.clone()),
+                            plain(scope_note),
+                        ]);
+                    }
+                    blocks.table(table);
+                }
+            }
+            if let Some(complexity) = &window.complexity_comparison {
+                use repodna_core::model::evolution::ReleaseComplexityStatus;
+                blocks.text(match complexity.status {
+                    ReleaseComplexityStatus::ObservedSamples =>
+                        "Lexical function complexity in the two sampled source sets. Coverage and file cohorts may differ; this is not repository-wide or runtime complexity.",
+                    ReleaseComplexityStatus::SampleUnavailable =>
+                        "Lexical function complexity was not captured at one or both exact tags.",
+                    ReleaseComplexityStatus::AmbiguousSnapshot =>
+                        "Multiple snapshots claim an exact tag revision; its lexical complexity is unavailable.",
+                });
+                let mut table = Table::new(&[
+                    "Endpoint",
+                    "Analyzed / selected / eligible files",
+                    "Measured files / functions",
+                    "Cyclomatic sum / maximum",
+                ]);
+                for (label, sample) in [
+                    ("Earlier tag", complexity.before),
+                    ("Later tag", complexity.after),
+                ] {
+                    let counts = sample.map_or_else(
+                        || plain("Unavailable"),
+                        |sample| {
+                            plain(format!(
+                                "{} / {} / {}",
+                                thousands(sample.analyzed_files),
+                                thousands(sample.selected_files),
+                                thousands(sample.eligible_files),
+                            ))
+                        },
+                    );
+                    let functions = sample.map_or_else(
+                        || plain("Unavailable"),
+                        |sample| {
+                            plain(format!(
+                                "{} / {}",
+                                thousands(sample.measured_files),
+                                thousands(sample.measured_functions),
+                            ))
+                        },
+                    );
+                    let scores = sample
+                        .and_then(|sample| sample.cyclomatic_total.zip(sample.cyclomatic_max))
+                        .map_or_else(
+                            || plain("Not measured"),
+                            |(sum, maximum)| {
+                                plain(format!(
+                                    "{} / {}",
+                                    thousands(sum),
+                                    thousands(u64::from(maximum)),
+                                ))
+                            },
+                        );
+                    table.row(vec![plain(label), counts, functions, scores]);
+                }
+                blocks.table(table);
+            }
+            if let Some(modules) = &window.module_comparison {
+                use repodna_core::model::evolution::{
+                    ReleaseModuleChangeKind, ReleaseModuleComparisonStatus,
+                };
+                let scope = match modules.status {
+                    ReleaseModuleComparisonStatus::ObservedSample => {
+                        "Comparing recorded module paths, files and bytes. A path observed at one endpoint is not proof of creation or removal."
+                    }
+                    ReleaseModuleComparisonStatus::SnapshotMissing => {
+                        "No module comparison: a release revision has no sampled snapshot."
+                    }
+                    ReleaseModuleComparisonStatus::AmbiguousSnapshot => {
+                        "No module comparison: a release revision has more than one matching snapshot."
+                    }
+                    ReleaseModuleComparisonStatus::ArchitectureMissing => {
+                        "No module comparison: a release snapshot did not capture architecture."
+                    }
+                    ReleaseModuleComparisonStatus::UnusableModuleIdentity => {
+                        "No module comparison: a recorded module path was invalid or ambiguous."
+                    }
+                    ReleaseModuleComparisonStatus::LimitExceeded => {
+                        "No module comparison: the number of recorded modules exceeded the comparison limit."
+                    }
+                };
+                blocks.text(scope);
+                if !modules.rows.is_empty() {
+                    let mut table = Table::new(&[
+                        "Module path",
+                        "Observation",
+                        "Earlier files / bytes",
+                        "Later files / bytes",
+                    ]);
+                    let size = |size: Option<repodna_core::model::evolution::ReleaseModuleSize>| {
+                        size.map_or_else(
+                            || plain("Not observed"),
+                            |size| {
+                                plain(format!("{} / {}", thousands(size.files), bytes(size.bytes)))
+                            },
+                        )
+                    };
+                    table.omitted = modules
+                        .changed_paths
+                        .unwrap_or(modules.rows.len())
+                        .saturating_sub(modules.rows.len());
+                    for row in &modules.rows {
+                        let path = if row.path.is_empty() {
+                            plain("Repository root")
+                        } else {
+                            code(row.path.clone())
+                        };
+                        let label = match row.kind {
+                            ReleaseModuleChangeKind::SizeChanged => "Recorded size changed",
+                            ReleaseModuleChangeKind::OnlyObservedBefore => "Only observed earlier",
+                            ReleaseModuleChangeKind::OnlyObservedAfter => "Only observed later",
+                        };
+                        table.row(vec![path, plain(label), size(row.before), size(row.after)]);
+                    }
+                    blocks.table(table);
+                }
+            }
+            if !window.paths.is_empty() {
+                let mut table =
+                    Table::new(&["Path", "Changed in commits", "Line churn", "Example commit"]);
+                table.omitted = window
+                    .ranked_candidates
+                    .unwrap_or(window.paths.len())
+                    .saturating_sub(window.paths.len());
+                for row in &window.paths {
+                    table.row(vec![
+                        code(row.path.clone()),
+                        plain(thousands(u64::from(row.commits))),
+                        plain(thousands(row.churn)),
+                        code(row.witness_revision.clone()),
+                    ]);
+                }
+                blocks.table(table);
+            }
+        }
+    }
     if !evolution.abandoned_areas.is_empty() {
         blocks.heading(3, "Long-unchanged areas", None);
         let mut table = Table::new(&[
@@ -492,6 +749,36 @@ pub(super) fn time_machine(blocks: &mut Blocks, dna: &RepositoryDna, options: Co
                     )));
                 }
                 blocks.rich(rich);
+            }
+        }
+        if let Some(movement) = &recent.directory_movements {
+            if !movement.groups.is_empty() {
+                blocks.heading(4, "Observed file moves between directories", None);
+                blocks.text(
+                    "Git identified these file renames; the evidence does not establish a directory rename.",
+                );
+                let mut table = Table::new(&["From", "To", "Observed file moves", "Commit"]);
+                for row in &movement.groups {
+                    let directory = |path: &str| {
+                        if path.is_empty() {
+                            plain("Repository root")
+                        } else {
+                            code(path.to_owned())
+                        }
+                    };
+                    table.row(vec![
+                        directory(&row.from_directory),
+                        directory(&row.to_directory),
+                        plain(thousands(row.observed_renames as u64)),
+                        code(row.revision.clone()),
+                    ]);
+                }
+                blocks.table(table);
+            }
+            if movement.history_truncated || movement.projection_truncated {
+                blocks.text(
+                    "Historical movement evidence is incomplete because the capture or report reached a limit.",
+                );
             }
         }
         if !recent.dependency_changes.is_empty() {

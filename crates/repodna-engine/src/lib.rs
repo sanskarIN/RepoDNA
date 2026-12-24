@@ -22,6 +22,17 @@ pub mod timeline;
 
 pub use error::EngineError;
 pub use input::{FetchOptions, InputSpec, PreparedInput, prepare_input};
-pub use pipeline::{AnalysisRequest, Extension, analyze};
+pub use pipeline::{
+    AnalysisRequest, CargoDeclarationCapture, Extension, GraphColdReason, GraphInputIdentity,
+    GraphInputObservation, analyze, analyze_with_cargo_capture, analyze_with_graph_input_capture,
+};
+pub use pipeline::{
+    LocalArchitectureCapture, LocalArchitectureReferenceSession,
+    analyze_with_local_architecture_capture, analyze_with_local_reference_session,
+};
 pub use progress::{Progress, ProgressEvent};
+pub use repodna_dependencies::ManifestDeclaration;
+pub use repodna_dependencies::{
+    NpmPairAgreement, NpmPairCompetingCoverage, NpmPairCoverage, ObservedPairs,
+};
 pub use scan::AnalysisCache;

@@ -164,6 +164,62 @@ pub struct SnapshotEdge {
     pub weight: u32,
 }
 
+/// Bounded lexical complexity observed in one historical source reconstruction.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoricalComplexitySample {
+    /// Files eligible for historical lexical reconstruction before its count cap.
+    pub eligible_files: u64,
+    /// Files selected under the historical source cap.
+    pub selected_files: u64,
+    /// Selected files whose lexical analysis was actually available.
+    pub analyzed_files: u64,
+    /// Analyzed files containing at least one measured function.
+    pub measured_files: u64,
+    /// Lexically recognized functions with measured bodies.
+    pub measured_functions: u64,
+    /// Sum across measured functions, absent if no body was measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cyclomatic_total: Option<u64>,
+    /// Largest measured cyclomatic score, absent if no body was measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cyclomatic_max: Option<u32>,
+}
+
+impl HistoricalComplexitySample {
+    /// True if every eligible file in this bounded lexical input was analyzed;
+    /// this does not say all repository sources or functions were detected.
+    pub fn covers_eligible_files(self) -> bool {
+        self.eligible_files == self.selected_files && self.selected_files == self.analyzed_files
+    }
+}
+
+/// Whether exact tagged snapshot complexity evidence was captured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReleaseComplexityStatus {
+    /// Both exact tagged endpoints have recorded lexical samples.
+    ObservedSamples,
+    /// At least one exact tagged snapshot lacks complexity capture.
+    SampleUnavailable,
+    /// At least one tagged revision has multiple sampled entries.
+    AmbiguousSnapshot,
+}
+
+/// Before/after lexical sample evidence; it does not track identical cohorts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseComplexityComparison {
+    /// Availability of exact endpoint evidence.
+    pub status: ReleaseComplexityStatus,
+    /// Exact earlier-tag evidence, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<HistoricalComplexitySample>,
+    /// Exact later-tag evidence, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<HistoricalComplexitySample>,
+}
+
 /// Architecture at a snapshot (deep profile only).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +230,9 @@ pub struct SnapshotArchitecture {
     /// Module edges.
     #[serde(default)]
     pub edges: Vec<SnapshotEdge>,
+    /// Local lexical sample; absent if this artifact predates complexity capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexical_complexity: Option<HistoricalComplexitySample>,
 }
 
 /// The repository as it existed at one revision.
@@ -342,6 +401,228 @@ pub struct ArchaeologyReport {
     pub current_state: Vec<StoryStatement>,
 }
 
+/// Outcome for a pair of adjacent captured version tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReleaseWindowStatus {
+    /// Complete ancestry within the captured parent links.
+    Observed,
+    /// A tagged endpoint or a required parent was not captured.
+    MissingAncestry,
+    /// The earlier-listed release is not an ancestor of the later-listed one.
+    DivergedOrReordered,
+    /// A work or output input bound prevented calculating the interval.
+    LimitExceeded,
+}
+
+/// A file path's recorded change activity inside one release window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseWindowPath {
+    /// Historical repository-relative path, not a stable file identity.
+    pub path: String,
+    /// Distinct captured commits touching this path.
+    pub commits: u32,
+    /// Recorded lines inserted plus lines deleted, not a quality score.
+    pub churn: u64,
+    /// Captured Git commit ID providing one example of recorded evidence.
+    pub witness_revision: String,
+}
+
+/// Whether exact captured endpoint inventories could be compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReleaseModuleComparisonStatus {
+    /// Compared recorded module rows, not a complete architectural inventory.
+    ObservedSample,
+    /// One or both revisions were not sampled.
+    SnapshotMissing,
+    /// More than one captured snapshot claimed an endpoint revision.
+    AmbiguousSnapshot,
+    /// A matching snapshot did not capture architecture.
+    ArchitectureMissing,
+    /// Module paths were noncanonical or had indeterminate duplicate identity.
+    UnusableModuleIdentity,
+    /// One endpoint exceeded the allowed input module rows.
+    LimitExceeded,
+}
+
+/// What the before/after observed module rows say about one exact path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReleaseModuleChangeKind {
+    /// Both endpoints observed the path, with different recorded size.
+    SizeChanged,
+    /// Only the earlier endpoint recorded the path; not proof it was removed.
+    OnlyObservedBefore,
+    /// Only the later endpoint recorded the path; not proof it was created.
+    OnlyObservedAfter,
+}
+
+/// File and byte totals recorded for an observed historical module.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseModuleSize {
+    /// Recorded eligible source files.
+    pub files: u64,
+    /// Bytes in that eligible source inventory.
+    pub bytes: u64,
+}
+
+/// An observed module size comparison or endpoint-only path evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseModuleObservation {
+    /// Exact repository-relative recorded module path; empty is the root.
+    pub path: String,
+    /// Relationship between the captured endpoints, not directory identity.
+    pub kind: ReleaseModuleChangeKind,
+    /// Earlier observed size, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<ReleaseModuleSize>,
+    /// Later observed size, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<ReleaseModuleSize>,
+}
+
+/// Bounded comparison of two reconstructed module inventories.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseModuleComparison {
+    /// Status scoped to recorded endpoints and module identity.
+    pub status: ReleaseModuleComparisonStatus,
+    /// Number of observed differing paths, before bounding the output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_paths: Option<usize>,
+    /// Bounded module comparisons, largest recorded size difference first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<ReleaseModuleObservation>,
+}
+
+/// Coverage of the observed manifest comparison at exact sampled release tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReleaseDependencyStatus {
+    /// Both inventories completed within the supported manifest rules.
+    Observed,
+    /// One or both exact tag endpoints were not sampled.
+    SnapshotMissing,
+    /// At least one manifest inventory was incomplete or unavailable.
+    EvidenceUnavailable,
+    /// Observed declarations exceeded the bounded comparison input.
+    LimitExceeded,
+}
+
+/// One manifest declaration change, without raw requirement strings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseDependencyChange {
+    /// Ecosystem from the supported manifest parser.
+    pub ecosystem: String,
+    /// Exact repository-relative manifest path.
+    pub manifest: String,
+    /// Recorded declaration name.
+    pub name: String,
+    /// Whether an observable literal requirement set changed.
+    pub change: crate::model::insights::ChangeKind,
+    /// Recorded scopes before the change. Missing on older evidence or added rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_scopes: Option<Vec<crate::model::dependencies::DependencyScope>>,
+    /// Recorded scopes after the change. Missing on older evidence or removed rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_scopes: Option<Vec<crate::model::dependencies::DependencyScope>>,
+    /// Whether literal requirement sets differ in any scope present at both endpoints.
+    /// This exposes only a comparison result, never a raw requirement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_scope_requirements_changed: Option<bool>,
+}
+
+impl ReleaseDependencyChange {
+    /// True only for self-consistent scoped evidence, never for legacy rows.
+    pub fn has_valid_scope_evidence(&self) -> bool {
+        use crate::model::{dependencies::DependencyScope, insights::ChangeKind};
+        let valid = |scopes: &[DependencyScope]| {
+            !scopes.is_empty()
+                && scopes.len() <= 5
+                && scopes
+                    .iter()
+                    .enumerate()
+                    .all(|(index, scope)| !scopes[..index].contains(scope))
+        };
+        match (
+            self.change,
+            self.before_scopes.as_deref(),
+            self.after_scopes.as_deref(),
+            self.shared_scope_requirements_changed,
+        ) {
+            (ChangeKind::Added, None, Some(after), None) => valid(after),
+            (ChangeKind::Removed, Some(before), None, None) => valid(before),
+            (ChangeKind::Changed, Some(before), Some(after), Some(changed)) => {
+                valid(before)
+                    && valid(after)
+                    && if changed {
+                        before.iter().any(|scope| after.contains(scope))
+                    } else {
+                        before.len() != after.len()
+                            || before.iter().any(|scope| !after.contains(scope))
+                    }
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Bounded direct declaration changes between sampled release tag endpoints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseDependencyComparison {
+    /// What the sampled manifest evidence could establish.
+    pub status: ReleaseDependencyStatus,
+    /// Count of observed declaration changes before retention limit; unavailable is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_declarations: Option<usize>,
+    /// Bounded sample of identified changes in manifest order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<ReleaseDependencyChange>,
+}
+
+/// Git ancestry-scoped comparison between two adjacent captured version tags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseWindow {
+    /// Earlier-listed tag and its resolved commit.
+    pub from_tag: String,
+    /// Exact captured commit for the earlier-listed tag.
+    pub from_revision: String,
+    /// Later-listed tag and its resolved commit.
+    pub to_tag: String,
+    /// Exact captured commit for the later-listed tag.
+    pub to_revision: String,
+    /// What the captured Git graph could establish.
+    pub status: ReleaseWindowStatus,
+    /// Captured commits in the interval; absent for unavailable comparisons.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commits: Option<usize>,
+    /// How many interval commits had parents from more than one line of history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_commits: Option<usize>,
+    /// Number of distinct eligible recorded paths, before ranking.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ranked_candidates: Option<usize>,
+    /// Highest change activity, not a quality diagnosis.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<ReleaseWindowPath>,
+    /// Optional comparison of exact captured module inventories at the two release revisions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module_comparison: Option<ReleaseModuleComparison>,
+    /// Optional bounded lexical samples at the exact historical release endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity_comparison: Option<ReleaseComplexityComparison>,
+    /// Exact sampled release manifest comparison, when this capture produced one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_comparison: Option<ReleaseDependencyComparison>,
+}
+
 /// Evolution analysis.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -377,6 +658,9 @@ pub struct EvolutionReport {
     pub archaeology: ArchaeologyReport,
     /// How snapshots were sampled.
     pub sampling: String,
+    /// Captured historical change activity between adjacent version tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_windows: Vec<ReleaseWindow>,
 }
 
 #[cfg(test)]

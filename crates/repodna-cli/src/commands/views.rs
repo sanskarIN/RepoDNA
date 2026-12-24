@@ -12,7 +12,7 @@ use repodna_report::{Section, SectionSet, apply_privacy, markdown};
 use serde_json::{Value, json};
 
 use super::{Ctx, print, to_json};
-use crate::cli::{FindingsCmd, ShowCmd, ViewCmd, ViewFormat};
+use crate::cli::{ArchitectureCmd, FindingsCmd, PrivacyArg, ShowCmd, ViewCmd, ViewFormat};
 use crate::render::terminal;
 use crate::term::width;
 
@@ -51,7 +51,20 @@ impl View {
                 "hotspots": dna.git.hot_spots,
                 "complexity": dna.code_quality.complexity,
             }),
-            Self::Timeline => json!({ "evolution": dna.evolution }),
+            Self::Timeline => {
+                let mut report = json!({ "evolution": dna.evolution });
+                if let Some(recent) = &dna.insights.recent_changes
+                    && let Some(movement) = &recent.directory_movements
+                {
+                    report["recentDirectoryMovements"] = json!({
+                        "windowDays": recent.window_days,
+                        "since": recent.since,
+                        "until": recent.until,
+                        "evidence": movement,
+                    });
+                }
+                report
+            }
         }
     }
 }
@@ -82,6 +95,196 @@ pub fn run_view(ctx: &Ctx, cmd: &ViewCmd, view: View) -> Result<(), AppError> {
         }
         format => render(ctx, &section_blocks(&dna, view.sections()), format),
     }
+}
+
+/// Runs the existing architecture view or the opt-in boundary rules report.
+pub fn run_architecture(ctx: &Ctx, cmd: &ArchitectureCmd) -> Result<(), AppError> {
+    use repodna_architecture::boundary::{RuleError, evaluate_boundaries};
+
+    if cmd.observations {
+        return run_architecture_observations(ctx, &cmd.view);
+    }
+    let Some(path) = cmd.rules_file.as_deref() else {
+        return run_view(ctx, &cmd.view, View::Architecture);
+    };
+    if cmd.view.format != ViewFormat::Json || cmd.view.privacy != PrivacyArg::Local {
+        return Err(AppError::usage(
+            "--rules-file requires --format json and --privacy local (report includes rule and endpoint names)",
+        ));
+    }
+    let rules = read_boundary_rules(path)?;
+    let loaded = ctx.load(&cmd.view.target, &cmd.view.analysis)?;
+    let report = evaluate_boundaries(&loaded.dna.architecture, &rules).map_err(|error| {
+        AppError::input(match error {
+            RuleError::TooManyRules => "boundary rules file exceeds the 256-rule limit",
+            RuleError::GraphLimit => {
+                "architecture graph exceeds the 100,000-row rule evaluation limit"
+            }
+            RuleError::InvalidRule => {
+                "boundary rule has an invalid ID, endpoint pair or confidence threshold"
+            }
+            RuleError::DuplicateId => "boundary rule IDs must be unique",
+        })
+    })?;
+    print(&to_json(&report)?)
+}
+
+fn run_architecture_observations(ctx: &Ctx, cmd: &ViewCmd) -> Result<(), AppError> {
+    use repodna_architecture::graph_observations::{ObservationReport, observe};
+    use repodna_architecture::workspace_observations::{WorkspaceObservations, observe_workspace};
+
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Observations<'a> {
+        schema_version: u8,
+        graph: ObservationReport<'a>,
+        workspace: WorkspaceObservations,
+        cargo_status: &'static str,
+        cargo_bindings: Option<super::workspace_cargo::CargoBindings<'a>>,
+        source_kind: &'static str,
+        npm_declaration_pairs: serde_json::Value,
+    }
+
+    if cmd.format != ViewFormat::Json || cmd.privacy != PrivacyArg::Local {
+        return Err(AppError::usage(
+            "--observations requires --format json and --privacy local (report includes module names and paths)",
+        ));
+    }
+    let (dna, captured, npm, source_kind) = match repodna_app::resolve_target(&cmd.target) {
+        repodna_app::Target::Analyze(repodna_engine::InputSpec::Directory(_)) => {
+            let options = ctx.analyze_options(&cmd.target, &cmd.analysis);
+            let result = repodna_app::run_local_architecture_observations(
+                &ctx.paths,
+                &options,
+                ctx.progress(),
+                &ctx.cancel,
+            );
+            if let Some(reporter) = &ctx.reporter {
+                reporter.finish();
+            }
+            let (outcome, capture) = result?;
+            for warning in &outcome.warnings {
+                ctx.warn(warning);
+            }
+            (outcome.dna, capture.cargo, capture.npm, "local_directory")
+        }
+        target => {
+            let source_kind = match target {
+                repodna_app::Target::Artifact(_) => "saved_artifact",
+                repodna_app::Target::Stored(_) => "stored_snapshot",
+                _ => "non_directory_input",
+            };
+            let loaded = ctx.load(&cmd.target, &cmd.analysis)?;
+            (
+                loaded.dna,
+                repodna_engine::CargoDeclarationCapture::NotAnalyzed,
+                repodna_engine::ObservedPairs::Unavailable,
+                source_kind,
+            )
+        }
+    };
+    let graph = observe(&dna);
+    let workspace = observe_workspace(&dna.architecture);
+    let (cargo_status, cargo_bindings) = match &captured {
+        repodna_engine::CargoDeclarationCapture::Captured(rows) => (
+            "captured",
+            Some(super::workspace_cargo::observe_cargo_bindings(
+                &dna.architecture,
+                &workspace,
+                rows,
+            )),
+        ),
+        repodna_engine::CargoDeclarationCapture::NotAnalyzed => ("unavailable", None),
+        repodna_engine::CargoDeclarationCapture::InputLimitExceeded => ("limit_exceeded", None),
+    };
+    print(&to_json(&Observations {
+        schema_version: 1,
+        graph,
+        workspace,
+        cargo_status,
+        cargo_bindings,
+        source_kind,
+        npm_declaration_pairs: npm_pair_json(npm),
+    })?)
+}
+
+fn npm_pair_json(value: repodna_engine::ObservedPairs) -> serde_json::Value {
+    use repodna_engine::{
+        NpmPairAgreement, NpmPairCompetingCoverage, NpmPairCoverage, ObservedPairs,
+    };
+    use serde_json::json;
+    match value {
+        ObservedPairs::Unavailable => json!({"status": "unavailable"}),
+        ObservedPairs::LimitExceeded => json!({"status": "limitExceeded"}),
+        ObservedPairs::Recorded(pairs) => {
+            let pairs: Vec<_> = pairs.into_iter().map(|pair| {
+                let competing = match pair.competing_coverage {
+                    NpmPairCompetingCoverage::UnknownOutsideObservedInputs => "unknownOutsideObservedInputs",
+                    NpmPairCompetingCoverage::MultipleLocksObserved => "multipleLocksObserved",
+                };
+                let coverage = match pair.coverage {
+                    NpmPairCoverage::Unavailable => json!({"status": "unavailable"}),
+                    NpmPairCoverage::AmbiguousLockInputs => json!({"status": "ambiguousLockInputs"}),
+                    NpmPairCoverage::LimitExceeded => json!({"status": "limitExceeded"}),
+                    NpmPairCoverage::Recorded(rows) => {
+                        let rows: Vec<_> = rows.into_iter().map(|row| {
+                            let outcome = match row.outcome {
+                                NpmPairAgreement::SameRecordedRequest => "sameRecordedRequest",
+                                NpmPairAgreement::DifferentRecordedRequest => "differentRecordedRequest",
+                                NpmPairAgreement::NotRecordedInLockRoot => "notRecordedInLockRoot",
+                                NpmPairAgreement::OnlyRecordedInLockRoot => "onlyRecordedInLockRoot",
+                            };
+                            json!({"dependency": row.dependency, "scope": row.scope, "outcome": outcome})
+                        }).collect();
+                        json!({"status":"recorded", "rows": rows})
+                    }
+                };
+                json!({"manifest": pair.manifest, "observedLock": pair.observed_lock,
+                    "competingCoverage": competing, "coverage": coverage})
+            }).collect();
+            json!({"status": "recorded", "method": "Compare literal declarations in retained sibling files only; no resolution, installation, or ownership claim.", "pairs": pairs})
+        }
+    }
+}
+
+fn read_boundary_rules(
+    path: &std::path::Path,
+) -> Result<Vec<repodna_architecture::boundary::BoundaryRule>, AppError> {
+    use std::{fs, io::Read};
+    const MAX_RULE_BYTES: u64 = 64 * 1024;
+    let local_error = || AppError::input("--rules-file requires a readable local regular file");
+    if path.as_os_str().to_string_lossy().contains("://") {
+        return Err(local_error());
+    }
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next() {
+        if !matches!(prefix.kind(), std::path::Prefix::Disk(_)) {
+            return Err(local_error());
+        }
+    }
+    let meta = fs::symlink_metadata(path).map_err(|_| local_error())?;
+    if !meta.file_type().is_file() {
+        return Err(local_error());
+    }
+    if meta.len() > MAX_RULE_BYTES {
+        return Err(AppError::input("--rules-file exceeds the 64 KiB limit"));
+    }
+    let file = fs::File::open(path).map_err(|_| local_error())?;
+    if !file.metadata().map_err(|_| local_error())?.is_file() {
+        return Err(local_error());
+    }
+    let mut text = String::new();
+    file.take(MAX_RULE_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| AppError::input("--rules-file must be readable UTF-8"))?;
+    if text.len() as u64 > MAX_RULE_BYTES {
+        return Err(AppError::input("--rules-file exceeds the 64 KiB limit"));
+    }
+    serde_json::from_str(&text).map_err(|error| {
+        AppError::input(format!(
+            "--rules-file must contain a JSON array of exact directed boundary rules: {error}"
+        ))
+    })
 }
 
 /// Runs `repodna findings`.

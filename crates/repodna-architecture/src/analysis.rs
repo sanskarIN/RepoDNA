@@ -1,6 +1,7 @@
 //! The architecture analysis entry point: from files and packages to a report.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use repodna_core::cancel::{CancellationToken, Cancelled};
 use repodna_core::confidence::Confidence;
@@ -227,6 +228,73 @@ pub fn analyze(
     input: &ArchitectureInput<'_>,
     cancel: &CancellationToken,
 ) -> Result<ArchitectureOutput, Cancelled> {
+    analyze_inner(input, cancel, false, None)
+}
+
+/// Runs architecture with bounded, same-file reference lookup memoization.
+/// Intended for a caller that has explicitly opted into complete local inputs.
+/// No data survives this call and normal analysis does not use this path.
+pub fn analyze_with_local_reference_memo(
+    input: &ArchitectureInput<'_>,
+    cancel: &CancellationToken,
+) -> Result<ArchitectureOutput, Cancelled> {
+    analyze_inner(input, cancel, true, None)
+}
+
+type CrossRunReplay<'a, 'b> = (
+    &'a mut crate::reference_replay::ReferenceRun<'b>,
+    &'a dyn Fn(usize) -> Option<[u8; 32]>,
+);
+
+/// Internal adapter used by the local explicit engine session.
+#[doc(hidden)]
+pub fn analyze_with_cross_run_reference_memo(
+    input: &ArchitectureInput<'_>,
+    cancel: &CancellationToken,
+    run: &mut crate::reference_replay::ReferenceRun<'_>,
+    source_digest: &dyn Fn(usize) -> Option<[u8; 32]>,
+) -> Result<ArchitectureOutput, Cancelled> {
+    analyze_inner(input, cancel, false, Some((run, source_digest)))
+}
+
+const REFERENCE_MEMO_SLOTS: usize = 32;
+type ReferenceTarget = Option<(usize, Confidence)>;
+
+#[derive(Default)]
+struct ReferenceMemo<'a> {
+    slots: [Option<(&'a str, ReferenceTarget)>; REFERENCE_MEMO_SLOTS],
+}
+
+impl<'a> ReferenceMemo<'a> {
+    fn resolve(
+        &mut self,
+        literal: &'a str,
+        resolve: impl FnOnce() -> ReferenceTarget,
+    ) -> ReferenceTarget {
+        // Very long references bypass the memo to avoid double work.
+        if literal.len() > 512 {
+            return resolve();
+        }
+        let mut hasher = DefaultHasher::new();
+        literal.hash(&mut hasher);
+        let slot = (hasher.finish() % REFERENCE_MEMO_SLOTS as u64) as usize;
+        if let Some((recorded, result)) = self.slots[slot]
+            && recorded == literal
+        {
+            return result;
+        }
+        let result = resolve();
+        self.slots[slot] = Some((literal, result));
+        result
+    }
+}
+
+fn analyze_inner(
+    input: &ArchitectureInput<'_>,
+    cancel: &CancellationToken,
+    memoize_references: bool,
+    mut replay: Option<CrossRunReplay<'_, '_>>,
+) -> Result<ArchitectureOutput, Cancelled> {
     let files = input.files;
     let members: Vec<usize> = (0..files.len())
         .filter(|&index| files[index].first_party)
@@ -322,8 +390,26 @@ pub fn analyze(
                 Resolution::Unresolved => report.unresolved_imports += 1,
             }
         }
+        // The resolver is immutable after declarations are indexed. The memo is scoped to
+        // this from-file, so the full key is the exact literal for the same source/resolver.
+        let mut memo = memoize_references.then(ReferenceMemo::default);
         for reference in &analysis.references {
-            if let Some((to, confidence)) = resolver.resolve_reference(from, &reference.path)
+            let target = if let Some((run, digest)) = replay.as_mut() {
+                if let Some(bytes) = digest(from) {
+                    run.resolve(from, bytes, &reference.path, || {
+                        resolver.resolve_reference(from, &reference.path)
+                    })
+                } else {
+                    resolver.resolve_reference(from, &reference.path)
+                }
+            } else if let Some(memo) = &mut memo {
+                memo.resolve(&reference.path, || {
+                    resolver.resolve_reference(from, &reference.path)
+                })
+            } else {
+                resolver.resolve_reference(from, &reference.path)
+            };
+            if let Some((to, confidence)) = target
                 && to != from
             {
                 builder.add_edge(
@@ -985,4 +1071,25 @@ mod tests {
         cancel.cancel();
         assert!(analyze(&input, &cancel).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn reference_memo_remembers_same_file_hits_and_misses_without_cross_file_reuse() {
+    let mut first = ReferenceMemo::default();
+    let target = Some((3, Confidence::Medium));
+    assert_eq!(first.resolve("./config.toml", || target), target);
+    assert_eq!(
+        first.resolve("./config.toml", || panic!("must reuse exact lookup")),
+        target
+    );
+    let mut second = ReferenceMemo::default();
+    assert_eq!(second.resolve("./config.toml", || None), None);
+    assert_eq!(
+        second.resolve("./config.toml", || panic!("must reuse exact miss")),
+        None
+    );
+    let uncacheable = "a".repeat(513);
+    assert_eq!(second.resolve(&uncacheable, || target), target);
+    assert_eq!(second.resolve(&uncacheable, || None), None);
 }

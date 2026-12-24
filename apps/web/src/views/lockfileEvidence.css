@@ -1,0 +1,7 @@
+.lock-evidence-code { white-space: normal; overflow-wrap: anywhere; }
+.lock-evidence-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.lock-evidence-controls input, .lock-evidence-controls select { max-inline-size: 100%; }
+.lock-evidence-list { display: grid; gap: .65rem; padding-inline-start: 1.4rem; }
+.lock-evidence-list button { max-inline-size: 100%; text-align: start; }
+.lock-evidence-list button[aria-pressed="true"] { font-weight: 700; }
+.lock-evidence-list li { overflow-wrap: anywhere; }

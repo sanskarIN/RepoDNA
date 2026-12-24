@@ -1,0 +1,9 @@
+.graph-diff-endpoint { white-space: normal; overflow-wrap: anywhere; }
+.graph-diff-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; }
+.graph-diff-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.graph-diff-controls select, .graph-diff input[type="file"] { max-inline-size: 100%; }
+.graph-diff-rows { display: grid; gap: .65rem; padding-inline-start: 1.5rem; }
+.graph-diff-rows summary { cursor: pointer; overflow-wrap: anywhere; }
+.graph-diff-rows .graph-diff-sides { padding-inline-start: .7rem; }
+.graph-diff-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .7rem; }
+.graph-diff-totals dd { margin: .1rem 0 .4rem; font-weight: 650; }

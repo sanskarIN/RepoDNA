@@ -22,6 +22,11 @@ fn redact(dna: &mut RepositoryDna, description: &str) {
 }
 
 fn share(dna: &mut RepositoryDna) {
+    if let Some(workspace) = &mut dna.architecture.workspace
+        && workspace.cargo_excludes.take().is_some()
+    {
+        redact(dna, "Recorded Cargo exclusion selectors are omitted.");
+    }
     for commit in &mut dna.git.commits {
         commit.subject.clear();
     }
@@ -39,6 +44,33 @@ fn share(dna: &mut RepositoryDna) {
         execution.output_tail.clear();
     }
     redact(dna, "Command output is omitted.");
+    let mut lockfile_evidence_omitted = false;
+    for lockfile in &mut dna.dependencies.lockfiles {
+        // Clear every nested evidence lane even when an earlier lane is present.
+        // Lockfile names, providers and summary counters retain their prior policy.
+        lockfile_evidence_omitted |= lockfile.cargo_provenance.take().is_some();
+        lockfile_evidence_omitted |= lockfile.npm_provenance.take().is_some();
+        lockfile_evidence_omitted |= lockfile.go_checksums.take().is_some();
+        lockfile_evidence_omitted |= lockfile.python_lock.take().is_some();
+    }
+    if lockfile_evidence_omitted {
+        redact(
+            dna,
+            "Detailed lockfile relationships and module checksum records are omitted.",
+        );
+    }
+    if let Some(recent) = &mut dna.insights.recent_changes
+        && recent.directory_movements.take().is_some()
+    {
+        redact(
+            dna,
+            "Historical directory-movement paths and evidence are omitted.",
+        );
+    }
+    if !dna.evolution.release_windows.is_empty() {
+        dna.evolution.release_windows.clear();
+        redact(dna, "Historical release-window path evidence is omitted.");
+    }
 }
 
 fn public(dna: &mut RepositoryDna) {
@@ -157,6 +189,40 @@ mod tests {
     }
 
     #[test]
+    fn share_presets_do_not_export_historical_movement_evidence() {
+        use repodna_core::model::insights::{HistoricalDirectoryMovements, RecentChanges};
+
+        let mut dna = artifact();
+        dna.insights.recent_changes = Some(RecentChanges {
+            directory_movements: Some(HistoricalDirectoryMovements {
+                history_truncated: true,
+                projection_truncated: false,
+                groups: Vec::new(),
+            }),
+            ..RecentChanges::default()
+        });
+        for preset in [PrivacyPreset::Share, PrivacyPreset::Public] {
+            let redacted = apply_privacy(&dna, preset);
+            assert!(
+                redacted
+                    .insights
+                    .recent_changes
+                    .unwrap()
+                    .directory_movements
+                    .is_none()
+            );
+        }
+        assert!(
+            apply_privacy(&dna, PrivacyPreset::Local)
+                .insights
+                .recent_changes
+                .unwrap()
+                .directory_movements
+                .is_some()
+        );
+    }
+
+    #[test]
     fn local_keeps_everything() {
         let dna = artifact();
         let local = apply_privacy(&dna, PrivacyPreset::Local);
@@ -175,6 +241,79 @@ mod tests {
             PrivacyPreset::Share
         );
         assert_eq!(shared.analysis_metadata.privacy.redactions.len(), 3);
+    }
+
+    #[test]
+    fn share_presets_keep_lockfile_summaries_but_remove_local_evidence() {
+        use repodna_core::model::dependencies::{
+            CargoLockNode, CargoLockProvenance, DependencyScope, GoChecksumEvidence,
+            GoChecksumRecord, LockfileRecord, NpmLockEdge, NpmLockPlacement, NpmLockProvenance,
+            ParseStatus,
+        };
+
+        let lockfile = |path: &str, ecosystem: &str| LockfileRecord {
+            path: path.to_owned(),
+            ecosystem: ecosystem.to_owned(),
+            packages: 1,
+            status: ParseStatus::Parsed,
+            missing_from_lock: Vec::new(),
+            cargo_provenance: None,
+            npm_provenance: None,
+            go_checksums: None,
+            python_lock: None,
+            message: None,
+        };
+        let mut cargo = lockfile("Cargo.lock", "cargo");
+        cargo.cargo_provenance = Some(CargoLockProvenance::Observed {
+            nodes: vec![CargoLockNode {
+                row: 1,
+                name: "cargo-lock-only-name".to_owned(),
+                version: "1.0.0".to_owned(),
+            }],
+            edges: Vec::new(),
+            note: "locally observed".to_owned(),
+        });
+        let mut npm = lockfile("package-lock.json", "npm");
+        npm.npm_provenance = Some(NpmLockProvenance::Observed {
+            edges: vec![NpmLockEdge {
+                from: "packages/internal-only".to_owned(),
+                name: "alias".to_owned(),
+                scope: DependencyScope::Runtime,
+                placement: NpmLockPlacement::Unobserved,
+            }],
+            note: "locally observed".to_owned(),
+        });
+        let mut go = lockfile("go.sum", "go");
+        go.go_checksums = Some(GoChecksumEvidence::Observed {
+            records: vec![GoChecksumRecord {
+                module: "internal.example/team/module".to_owned(),
+                version: "v1.0.0".to_owned(),
+                archive: true,
+                manifest: false,
+            }],
+            note: "literal rows".to_owned(),
+        });
+        let mut dna = artifact();
+        dna.dependencies.lockfiles = vec![cargo, npm, go];
+        let local = apply_privacy(&dna, PrivacyPreset::Local);
+        assert_eq!(local.dependencies.lockfiles, dna.dependencies.lockfiles);
+        for preset in [PrivacyPreset::Share, PrivacyPreset::Public] {
+            let copy = apply_privacy(&dna, preset);
+            let rows = &copy.dependencies.lockfiles;
+            assert_eq!(rows.len(), 3);
+            assert!(
+                rows.iter()
+                    .zip(&dna.dependencies.lockfiles)
+                    .all(|(after, before)| after.path == before.path
+                        && after.ecosystem == before.ecosystem
+                        && after.packages == before.packages)
+            );
+            assert!(rows.iter().all(|row| row.cargo_provenance.is_none()
+                && row.npm_provenance.is_none()
+                && row.go_checksums.is_none()));
+            assert!(copy.analysis_metadata.privacy.redactions.iter()
+                .any(|note| note == "Detailed lockfile relationships and module checksum records are omitted."));
+        }
     }
 
     #[test]

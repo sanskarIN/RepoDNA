@@ -170,6 +170,19 @@ pub fn analyze(input: EvolutionInput<'_>) -> EvolutionOutput {
     }
 
     let growth = growth(&input.snapshots);
+    let mut release_windows = crate::release_windows::release_windows(history, input.releases);
+    for window in &mut release_windows {
+        window.complexity_comparison = Some(crate::release_complexity::compare_complexity(
+            &input.snapshots,
+            &window.from_revision,
+            &window.to_revision,
+        ));
+        window.module_comparison = Some(crate::release_structure::compare_snapshots(
+            &input.snapshots,
+            &window.from_revision,
+            &window.to_revision,
+        ));
+    }
     EvolutionOutput {
         report: EvolutionReport {
             status: SectionStatus::Analyzed,
@@ -183,6 +196,7 @@ pub fn analyze(input: EvolutionInput<'_>) -> EvolutionOutput {
             story,
             archaeology,
             sampling: SAMPLING_METHOD.to_owned(),
+            release_windows,
         },
         findings,
     }

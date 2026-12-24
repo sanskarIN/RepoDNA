@@ -165,6 +165,7 @@ repodna ci --fail-on warning
 repodna ci --format github --fail-on critical
 repodna ci --format markdown --summary-file "$GITHUB_STEP_SUMMARY"
 repodna ci --baseline main.json --new-only --fail-on warning
+repodna ci --baseline main.json --new-only --include-escalated --fail-on warning
 repodna ci --baseline main.json --format json > pr-impact.json
 repodna ci --baseline main.json --new-only --format sarif > pr-code-scanning.sarif
 ```
@@ -173,7 +174,8 @@ repodna ci --baseline main.json --new-only --format sarif > pr-code-scanning.sar
 |---|---|
 | `--fail-on never\|info\|attention\|warning\|critical` | Exit with code 5 when findings at or above this severity exist (default `never`). |
 | `--baseline FILE` | Compare with a baseline artifact, for example one from the base branch. |
-| `--new-only` | With `--baseline`, fail only on findings the baseline does not have. |
+| `--new-only` | With `--baseline`, otherwise fail only on findings the baseline does not have. |
+| `--include-escalated` | Requires `--baseline` and `--new-only`. Also considers active stable IDs whose severity increased. |
 | `--format text\|markdown\|json\|github\|sarif` | `github` prints GitHub Actions annotations plus a text summary; `sarif` writes SARIF 2.1.0 JSON. |
 | `--summary-file FILE` | Also write the Markdown summary to this file. |
 
@@ -183,6 +185,16 @@ findings do not consume the 50-annotation limit, and severity filtering still
 applies. Without `--new-only`, annotations include all active findings at or
 above the chosen severity. See [examples/ci](../examples/ci) for a complete
 workflow.
+
+With `--include-escalated`, the CI failure threshold, GitHub annotations and
+SARIF scope all consider the same introduced-or-escalated active ID set. GitHub
+still filters by annotation severity, and SARIF still requires a valid relative
+source location. The current severity must exceed the highest active baseline
+severity for that stable ID. Previously suppressed findings becoming active
+remain introduced; unchanged and decreased severities are not escalations.
+JSON adds `changes.findings.escalated` (including `baselineSeverity`) only when
+requested. The comparison describes recorded findings, not proof that a runtime
+risk changed or disappeared.
 
 **SARIF export:** `--format sarif` emits an offline SARIF 2.1.0 document
 for explicit import into code-scanning tools. It exports active findings that
@@ -275,6 +287,12 @@ text|markdown|json` (json prints the relevant part of the artifact), and `--priv
 | `repodna hotspots` | Files that change often and are complex, and why |
 | `repodna timeline` | Time Machine snapshots, epochs, events, and the project story |
 | `repodna findings` | Findings with their evidence |
+
+Local `repodna timeline --format json` may include `recentDirectoryMovements`
+when the artifact captured this optional evidence. The wrapper supplies the
+recent window bounds and the same observed file-move groups used by the
+human timeline; it does not assert that Git recorded a directory rename.
+Older artifacts and Share/Public output omit this field.
 
 `repodna findings` also takes `--severity info|attention|warning|critical` (show that
 severity and above), `--rule PREFIX` (for example `--rule security.`), and

@@ -214,6 +214,12 @@ export function Architecture() {
         )}
       </PageHeader>
       <SectionStatus status={architecture.status} notes={architecture.notes} />
+      <p>
+        <a href={href("/architecture-diff")}>Open an architecture evidence diff</a>{" "}
+        to review a separate comparison of two saved snapshots, or{" "}
+        <a href={href("/architecture-observations")}>open an architecture observation report</a>{" "}
+        for recorded file-pair counts and workspace declarations.
+      </p>
       <div className="tiles">
         <Tile label="Modules" value={thousands(architecture.modules.length)} />
         <Tile

@@ -28,9 +28,11 @@ use repodna_parser::{FileAnalysis, LanguageRegistry, LanguageSpec, analyze_sourc
 
 use crate::history::GitStage;
 
+#[path = "timeline_complexity.rs"]
+mod timeline_complexity;
 #[path = "timeline_dependencies.rs"]
 mod timeline_dependencies;
-use timeline_dependencies::{ManifestCache, ManifestObservation};
+use timeline_dependencies::{ManifestCache, ManifestObservation, ReleaseManifestSample};
 
 /// Source files read per historical snapshot (in path order).
 const HISTORICAL_MAX_FILES: usize = 5_000;
@@ -116,6 +118,7 @@ pub fn historical_architecture(
     let overrides = ClassificationOverrides::default();
     let mut manifests: Vec<String> = Vec::new();
     let mut sources: Vec<HistoricalSource<'_>> = Vec::new();
+    let mut eligible_sources = 0;
     for entry in entries
         .iter()
         .filter(|entry| entry.mode != "120000" && entry.size <= HISTORICAL_MAX_FILE_BYTES)
@@ -136,12 +139,15 @@ pub fn historical_architecture(
             FileCategory::Source | FileCategory::Test
         ) && !classification.vendored
             && !classification.generated;
-        if code && sources.len() < HISTORICAL_MAX_FILES {
-            sources.push(HistoricalSource {
-                entry,
-                spec,
-                test: classification.category == FileCategory::Test,
-            });
+        if code {
+            eligible_sources += 1;
+            if sources.len() < HISTORICAL_MAX_FILES {
+                sources.push(HistoricalSource {
+                    entry,
+                    spec,
+                    test: classification.category == FileCategory::Test,
+                });
+            }
         }
     }
     // Read each new or changed file once, even when several paths have the same contents.
@@ -195,6 +201,11 @@ pub fn historical_architecture(
     };
     analyses.extend(analyzed);
     let keys: Vec<AnalysisKey> = sources.iter().map(HistoricalSource::key).collect();
+    let lexical_complexity = timeline_complexity::summarize(
+        eligible_sources,
+        keys.iter().map(|key| analyses.get(key)),
+        cancel,
+    )?;
     let files: Vec<SourceFile<'_>> = sources
         .iter()
         .zip(&keys)
@@ -275,7 +286,11 @@ pub fn historical_architecture(
     // Keep only this snapshot's analyses, so memory stays bounded by one snapshot.
     let used: HashSet<AnalysisKey> = keys.into_iter().collect();
     analyses.retain(|key, _| used.contains(key));
-    Ok(SnapshotArchitecture { modules, edges })
+    Ok(SnapshotArchitecture {
+        modules,
+        edges,
+        lexical_complexity: Some(lexical_complexity),
+    })
 }
 
 /// Runs the evolution stage.
@@ -317,6 +332,10 @@ pub fn run_timeline(
         Option<Arc<ManifestObservation>>,
         Option<Arc<ManifestObservation>>,
     ) = (None, None);
+    let release_revisions =
+        repodna_evolution::release_windows::recent_release_revisions(&stage.releases);
+    let mut release_samples = std::collections::BTreeMap::<String, ReleaseManifestSample>::new();
+    let mut release_budget = timeline_dependencies::RELEASE_RETAINED_BYTES;
     let pool = with_architecture
         .then(|| {
             rayon::ThreadPoolBuilder::new()
@@ -326,12 +345,26 @@ pub fn run_timeline(
         })
         .flatten();
     for plan in &plans {
+        let capture_release = release_revisions.contains(plan.revision.as_str());
+        if capture_release {
+            // Planned but unavailable is distinct from an endpoint outside the sample.
+            release_samples.insert(plan.revision.clone(), ReleaseManifestSample::Unavailable);
+        }
         match list_tree(git, root, &plan.revision, cancel) {
             Ok(entries) => {
                 let mut snapshot = build_snapshot(plan, &entries, registry);
                 match manifests.observe(git, root, &plan.revision, &entries, cancel) {
                     Ok(evidence) => {
                         snapshot.dependencies = evidence.direct_count();
+                        if capture_release {
+                            release_samples.insert(
+                                plan.revision.clone(),
+                                timeline_dependencies::retain_release_sample(
+                                    &evidence,
+                                    &mut release_budget,
+                                ),
+                            );
+                        }
                         if let Some(description) = evidence.notes() {
                             notes.push(format!(
                                 "Dependency count at snapshot {} is unavailable: {description}",
@@ -387,7 +420,7 @@ pub fn run_timeline(
             .iter()
             .map(|spec| (spec.id.clone(), spec.name.clone())),
     );
-    let evolution = repodna_evolution::analyze(EvolutionInput {
+    let mut evolution = repodna_evolution::analyze(EvolutionInput {
         history: &stage.history,
         releases: &stage.releases,
         dormant_periods: &stage.report.dormant_periods,
@@ -396,6 +429,14 @@ pub fn run_timeline(
         modules,
         language_names: &language_names,
     });
+
+    for window in &mut evolution.report.release_windows {
+        cancel.check().map_err(|_| GitError::Cancelled)?;
+        window.dependency_comparison = Some(timeline_dependencies::compare_release(
+            release_samples.get(&window.from_revision),
+            release_samples.get(&window.to_revision),
+        ));
+    }
 
     let mut recent = recent_changes(&stage.history, config.thresholds.recent_days, current_files);
     if let (Some(recent), Some((before, after))) = (recent.as_mut(), recent_revisions) {

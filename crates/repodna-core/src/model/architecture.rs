@@ -205,6 +205,11 @@ pub struct WorkspaceInfo {
     /// Member patterns as declared.
     #[serde(default)]
     pub members: Vec<String>,
+    /// Exact Cargo `workspace.exclude` selectors from this recorded manifest.
+    /// None means this provenance was not captured or the field was incomplete.
+    /// Some(empty) means the successfully parsed workspace declared no exclusions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cargo_excludes: Option<Vec<String>>,
 }
 
 /// An architecture-style signal with its evidence.
@@ -308,5 +313,28 @@ mod tests {
         let json = serde_json::to_value(&report).unwrap();
         assert!(json.get("fileEdgesTruncated").is_none());
         assert_eq!(json["status"], "skipped");
+    }
+}
+
+#[cfg(test)]
+mod workspace_exclusion_provenance_tests {
+    use super::WorkspaceInfo;
+
+    #[test]
+    fn cargo_exclusion_provenance_is_backward_compatible() {
+        let legacy = r#"{"tool":"cargo-workspace","manifest":"Cargo.toml","members":[]}"#;
+        let mut workspace: WorkspaceInfo = serde_json::from_str(legacy).unwrap();
+        assert!(workspace.cargo_excludes.is_none());
+        assert!(
+            serde_json::to_value(&workspace)
+                .unwrap()
+                .get("cargoExcludes")
+                .is_none()
+        );
+        workspace.cargo_excludes = Some(vec![]);
+        assert_eq!(
+            serde_json::to_value(&workspace).unwrap()["cargoExcludes"],
+            serde_json::json!([])
+        );
     }
 }

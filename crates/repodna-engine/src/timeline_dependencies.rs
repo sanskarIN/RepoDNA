@@ -6,10 +6,13 @@ use std::sync::Arc;
 
 use repodna_core::cancel::CancellationToken;
 use repodna_core::model::dependencies::{ManifestKind, ParseStatus};
+use repodna_core::model::evolution::{ReleaseDependencyComparison, ReleaseDependencyStatus};
 use repodna_core::model::insights::DependencyChange;
 use repodna_dependencies::providers::find_provider;
 use repodna_dependencies::{DependencyFile, analyze_with_declarations, builtin_providers};
-use repodna_evolution::recent::{Declaration, diff_dependencies};
+use repodna_evolution::recent::{
+    Declaration, diff_dependencies_counted, diff_release_declarations,
+};
 use repodna_git::{BlobLimits, GitError, GitRunner, TreeEntry, read_blobs};
 
 const MAX_MANIFESTS: usize = 128;
@@ -197,6 +200,7 @@ impl ManifestCache {
                 manifest: dep.manifest,
                 name: dep.name,
                 requirement: dep.requirement,
+                scope: dep.scope,
             })
             .collect();
         let identities = plan
@@ -268,24 +272,208 @@ pub(super) fn compare(
     before: &ManifestObservation,
     after: &ManifestObservation,
 ) -> Option<Vec<DependencyChange>> {
+    compare_counted(before, after).map(|(_, changes)| changes)
+}
+
+fn compare_counted(
+    before: &ManifestObservation,
+    after: &ManifestObservation,
+) -> Option<(usize, Vec<DependencyChange>)> {
     before.direct_count()?;
     after.direct_count()?;
     let moves = exact_moves(&before.identities, &after.identities);
     if moves.is_empty() {
-        return Some(diff_dependencies(&before.declarations, &after.declarations));
+        return Some(diff_dependencies_counted(
+            &before.declarations,
+            &after.declarations,
+        ));
     }
-    let mut prior = before.declarations.clone();
+    let prior = rebase_manifest_moves(&before.declarations, &moves);
+    Some(diff_dependencies_counted(&prior, &after.declarations))
+}
+
+fn rebase_manifest_moves(rows: &[Declaration], moves: &BTreeMap<&str, &str>) -> Vec<Declaration> {
+    let mut prior = rows.to_vec();
     for row in &mut prior {
         if let Some(path) = moves.get(row.manifest.as_str()) {
             row.manifest = (*path).to_owned();
         }
     }
-    Some(diff_dependencies(&prior, &after.declarations))
+    prior
+}
+
+/// Shared across all retained release endpoints. Charge actual string/vector
+/// capacities plus conservative per-entry tree overhead even for shared Arcs.
+pub(super) const RELEASE_RETAINED_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(super) enum ReleaseManifestSample {
+    Observed(Arc<ManifestObservation>),
+    Unavailable,
+    LimitExceeded,
+}
+
+pub(super) fn retain_release_sample(
+    evidence: &Arc<ManifestObservation>,
+    remaining: &mut usize,
+) -> ReleaseManifestSample {
+    if evidence.direct_count().is_none() {
+        return ReleaseManifestSample::Unavailable;
+    }
+    let mut charge = 512usize.saturating_add(
+        evidence
+            .declarations
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Declaration>()),
+    );
+    for row in &evidence.declarations {
+        charge = charge
+            .saturating_add(row.ecosystem.capacity())
+            .saturating_add(row.manifest.capacity())
+            .saturating_add(row.name.capacity())
+            .saturating_add(row.requirement.as_ref().map_or(0, String::capacity));
+    }
+    for (path, (object, mode)) in &evidence.identities {
+        charge = charge
+            .saturating_add(512)
+            .saturating_add(path.capacity())
+            .saturating_add(object.capacity())
+            .saturating_add(mode.capacity());
+    }
+    if charge > *remaining {
+        return ReleaseManifestSample::LimitExceeded;
+    }
+    *remaining -= charge;
+    ReleaseManifestSample::Observed(Arc::clone(evidence))
+}
+
+/// Per-tag dependency evidence compares only parsed snapshots. It never
+/// invokes package managers, reads an unsampled committed tree, or emits a
+/// requirement literal (which may carry private registry specifications).
+pub(super) fn compare_release(
+    before: Option<&ReleaseManifestSample>,
+    after: Option<&ReleaseManifestSample>,
+) -> ReleaseDependencyComparison {
+    let unavailable = |status| ReleaseDependencyComparison {
+        status,
+        changed_declarations: None,
+        changes: Vec::new(),
+    };
+    let (Some(before), Some(after)) = (before, after) else {
+        return unavailable(ReleaseDependencyStatus::SnapshotMissing);
+    };
+    if matches!(before, ReleaseManifestSample::LimitExceeded)
+        || matches!(after, ReleaseManifestSample::LimitExceeded)
+    {
+        return unavailable(ReleaseDependencyStatus::LimitExceeded);
+    }
+    let (ReleaseManifestSample::Observed(before), ReleaseManifestSample::Observed(after)) =
+        (before, after)
+    else {
+        return unavailable(ReleaseDependencyStatus::EvidenceUnavailable);
+    };
+    const MAX_RELEASE_DECLARATIONS: usize = 20_000;
+    if before.declarations.len() > MAX_RELEASE_DECLARATIONS
+        || after.declarations.len() > MAX_RELEASE_DECLARATIONS
+    {
+        return unavailable(ReleaseDependencyStatus::LimitExceeded);
+    }
+    let moves = exact_moves(&before.identities, &after.identities);
+    let (count, changes) = if moves.is_empty() {
+        diff_release_declarations(&before.declarations, &after.declarations)
+    } else {
+        let prior = rebase_manifest_moves(&before.declarations, &moves);
+        diff_release_declarations(&prior, &after.declarations)
+    };
+    ReleaseDependencyComparison {
+        status: ReleaseDependencyStatus::Observed,
+        changed_declarations: Some(count),
+        changes,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_tag_manifest_comparison_counts_changes_without_raw_requirement_literals() {
+        let capture = |name: &str, declarations: Vec<Declaration>| {
+            ReleaseManifestSample::Observed(Arc::new(ManifestObservation {
+                direct: Some(declarations.len() as u32),
+                declarations,
+                identities: BTreeMap::from([(
+                    "package.json".to_owned(),
+                    (name.to_owned(), "100644".to_owned()),
+                )]),
+                skipped: 0,
+                unparsed: 0,
+            }))
+        };
+        let declaration = |name: String, requirement: &str| Declaration {
+            ecosystem: "npm".to_owned(),
+            manifest: "package.json".to_owned(),
+            name,
+            requirement: Some(requirement.to_owned()),
+            scope: repodna_core::model::dependencies::DependencyScope::Runtime,
+        };
+        let before = capture(
+            "before",
+            vec![declaration("changed".into(), "old-private-spec")],
+        );
+        let mut after_rows = vec![declaration("changed".into(), "new-private-spec")];
+        after_rows.extend((0..205).map(|i| declaration(format!("dep-{i:03}"), "1.0")));
+        let after = capture("after", after_rows);
+        let evidence = compare_release(Some(&before), Some(&after));
+        assert_eq!(evidence.status, ReleaseDependencyStatus::Observed);
+        assert_eq!(evidence.changed_declarations, Some(206));
+        assert_eq!(evidence.changes.len(), 200);
+        assert!(evidence.changes.iter().any(|row| row.name == "changed"
+            && row.change == repodna_core::model::insights::ChangeKind::Changed));
+        assert!(
+            !serde_json::to_string(&evidence)
+                .unwrap()
+                .contains("private-spec")
+        );
+    }
+
+    #[test]
+    fn missing_and_incomplete_tag_inventories_do_not_claim_package_removal() {
+        let incomplete = ReleaseManifestSample::Unavailable;
+        let complete = ReleaseManifestSample::Observed(Arc::new(ManifestObservation {
+            direct: Some(0),
+            declarations: Vec::new(),
+            identities: BTreeMap::new(),
+            skipped: 0,
+            unparsed: 0,
+        }));
+        let unobserved = compare_release(None, Some(&complete));
+        assert_eq!(unobserved.status, ReleaseDependencyStatus::SnapshotMissing);
+        let omitted = compare_release(Some(&incomplete), Some(&complete));
+        assert_eq!(omitted.status, ReleaseDependencyStatus::EvidenceUnavailable);
+        assert!(omitted.changed_declarations.is_none() && omitted.changes.is_empty());
+        let unchanged = compare_release(Some(&complete), Some(&complete));
+        assert_eq!(unchanged.changed_declarations, Some(0));
+    }
+
+    #[test]
+    fn retained_release_endpoints_share_one_budget_without_dropping_existing_sample() {
+        let evidence = Arc::new(ManifestObservation {
+            direct: Some(0),
+            declarations: Vec::new(),
+            identities: BTreeMap::new(),
+            skipped: 0,
+            unparsed: 0,
+        });
+        let mut remaining = 768;
+        let first = retain_release_sample(&evidence, &mut remaining);
+        assert!(matches!(first, ReleaseManifestSample::Observed(_)));
+        let second = retain_release_sample(&evidence, &mut remaining);
+        assert!(matches!(second, ReleaseManifestSample::LimitExceeded));
+        let comparison = compare_release(Some(&first), Some(&second));
+        assert_eq!(comparison.status, ReleaseDependencyStatus::LimitExceeded);
+        assert!(comparison.changed_declarations.is_none());
+    }
 
     fn entry(path: &str, object: &str, bytes: usize) -> TreeEntry {
         TreeEntry {

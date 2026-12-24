@@ -192,12 +192,14 @@ pub enum Command {
     /// Analyze a repository and store the result.
     #[command(visible_alias = "scan")]
     Analyze(AnalyzeCmd),
+    /// Reanalyze an explicitly selected local directory on demand, without storage.
+    LocalSession { directory: String },
     /// List advertised remote branches and tags without cloning.
     RemoteRefs(RemoteRefsCmd),
     /// Write reports: a bundle (HTML, Markdown, JSON, card, CSV) or one format.
     Report(ReportCmd),
     /// Show the inferred architecture.
-    Architecture(ViewCmd),
+    Architecture(ArchitectureCmd),
     /// Trace potential regressions from changed files through static dependency evidence.
     Impact(ImpactCmd),
     /// Show declared dependencies and dependency signals.
@@ -426,6 +428,36 @@ pub struct ViewCmd {
     pub analysis: AnalysisArgs,
 }
 
+/// Architecture view with optional evaluation of recorded module boundaries.
+#[derive(Debug, Args)]
+pub struct ArchitectureCmd {
+    #[command(flatten)]
+    pub view: ViewCmd,
+    /// Evaluate the exact directed rules in a local JSON file. Requires
+    /// --format json and local privacy; emits a report, not a CI pass/fail gate.
+    #[arg(long, value_name = "FILE")]
+    pub rules_file: Option<PathBuf>,
+    /// Report recorded coupling, cohesion and exact workspace declarations.
+    /// Requires JSON and local privacy; does not enforce architecture policy.
+    #[arg(long, conflicts_with = "rules_file")]
+    pub observations: bool,
+}
+
+/// Output format for snapshot-bound change impact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ImpactFormat {
+    /// Readable text.
+    Text,
+    /// Markdown.
+    Markdown,
+    /// Versioned impact report JSON.
+    Json,
+    /// Comma-separated witness edges with a header and scope messages.
+    Csv,
+    /// Standalone offline HTML with the same impact evidence.
+    Html,
+}
+
 /// Inputs for snapshot-bound change impact.
 #[derive(Debug, Args)]
 pub struct ImpactCmd {
@@ -450,8 +482,8 @@ pub struct ImpactCmd {
     #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u32).range(1..=4096))]
     pub max_results: u32,
     /// Output format.
-    #[arg(long, value_enum, default_value_t = ViewFormat::Text)]
-    pub format: ViewFormat,
+    #[arg(long, value_enum, default_value_t = ImpactFormat::Text)]
+    pub format: ImpactFormat,
     /// Options for analyzing an input rather than reading a stored snapshot.
     #[command(flatten)]
     pub analysis: AnalysisArgs,
@@ -531,6 +563,10 @@ pub struct CompareCmd {
     /// Two or more targets (directories, URLs, artifact files, or stored repositories).
     #[arg(num_args = 2.., required = true, value_name = "TARGET")]
     pub targets: Vec<String>,
+    /// Compare directed architecture evidence in exactly two existing local artifacts.
+    /// Requires --format json and local privacy; performs no analysis.
+    #[arg(long)]
+    pub architecture_edges: bool,
     /// Output format.
     #[arg(long, value_enum, default_value_t = CompareFormat::Text)]
     pub format: CompareFormat,
@@ -741,6 +777,9 @@ pub struct CiCmd {
     /// With --baseline, fail only on findings the baseline does not have.
     #[arg(long, requires = "baseline")]
     pub new_only: bool,
+    /// With --baseline and --new-only, also include active findings whose severity increased.
+    #[arg(long, requires_all = ["baseline", "new_only"])]
+    pub include_escalated: bool,
     /// Output format.
     #[arg(long, value_enum, default_value_t = CiFormat::Text)]
     pub format: CiFormat,

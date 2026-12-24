@@ -35,9 +35,11 @@ use repodna_quality::findings::hotspot_findings;
 use crate::EngineError;
 use crate::code::{
     entrypoints, hotspots, run_architecture, run_project, run_quality, run_security,
+    with_architecture_input,
 };
 use crate::deps::{
-    EXTERNAL_CONCENTRATION_SHARE, complete_report, dependency_findings, run_dependencies,
+    EXTERNAL_CONCENTRATION_SHARE, complete_report, dependency_findings,
+    run_dependencies_with_cargo_capture,
 };
 use crate::fingerprint::{fingerprint, metrics};
 use crate::history::{GitStage, git_findings, run_git_stage};
@@ -327,6 +329,494 @@ fn scrub_locations(dna: &mut RepositoryDna, needles: &[String]) {
     }
 }
 
+use repodna_dependencies::ManifestDeclaration;
+
+#[derive(Debug)]
+pub enum CargoDeclarationCapture {
+    NotAnalyzed,
+    InputLimitExceeded,
+    Captured(Vec<ManifestDeclaration>),
+}
+
+/// Why a local graph observation could not be compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphColdReason {
+    /// The architecture stage did not execute.
+    NotAnalyzed,
+    /// This request is remote, imported, or uses external analyzers or cache results.
+    ExternalInputs,
+    /// Share/Public mode does not allow retaining local graph observations.
+    NonLocalPrivacy,
+    /// Discovery, source bytes, dependency parsing, or graph edges were incomplete.
+    IncompleteInputs,
+    /// The observation exceeded its independent work budget.
+    ObservationBudget,
+    /// Effective configuration could not be encoded losslessly.
+    ConfigurationEncoding,
+}
+
+/// In-process architecture input identity. Not serialized or exported in a report.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GraphInputIdentity(String);
+
+impl std::fmt::Debug for GraphInputIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GraphInputIdentity(<local-only>)")
+    }
+}
+
+/// Evidence from a completed run, not a cached graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GraphInputObservation {
+    /// No comparison is justified.
+    Cold(GraphColdReason),
+    /// The bounded set of observed inputs was fingerprinted.
+    Complete(GraphInputIdentity),
+}
+
+impl GraphInputObservation {
+    /// Compares two complete, live captures. Does not authorize graph reuse.
+    pub fn same_observed_inputs(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Complete(left), Self::Complete(right)) if left == right)
+    }
+}
+
+fn observe_graph_inputs(
+    request: &AnalysisRequest,
+    root: &std::path::Path,
+    scan: &crate::scan::ScanResult,
+    dependencies: &DependencyAnalysis,
+    input: &repodna_architecture::ArchitectureInput<'_>,
+    cancel: &CancellationToken,
+) -> Result<GraphInputObservation, repodna_core::cancel::Cancelled> {
+    use GraphColdReason as Reason;
+    let cold = |reason| Ok(GraphInputObservation::Cold(reason));
+    let stages = request.config.effective_stages();
+    if request.config.report.privacy != repodna_core::config::PrivacyPreset::Local {
+        return cold(Reason::NonLocalPrivacy);
+    }
+    if !matches!(&request.input, InputSpec::Directory(_))
+        || !request.languages.is_empty()
+        || !request.extensions.is_empty()
+        || !request.config_warnings.is_empty()
+        || (request.cache.is_some() && request.config.performance.cache)
+        || !stages.contains(Stage::Parsing)
+        || !root.is_absolute()
+    {
+        return cold(Reason::ExternalInputs);
+    }
+    if scan.truncated
+        || scan.tokens_truncated
+        || !scan.errors.is_empty()
+        || scan.symlinks != 0
+        || dependencies
+            .report
+            .manifests
+            .iter()
+            .any(|entry| entry.status != repodna_core::model::dependencies::ParseStatus::Parsed)
+    {
+        return cold(Reason::IncompleteInputs);
+    }
+    if scan.files.len() > 100_000
+        || scan.ignore_patterns.len() > 8_192
+        || scan.attribute_files.len() > 8_192
+    {
+        return cold(Reason::ObservationBudget);
+    }
+
+    let Ok(config) = request.config.to_toml() else {
+        return cold(Reason::ConfigurationEncoding);
+    };
+    // Avoid lossy Unicode conversion of the local root. Nothing here is serialized.
+    let Some(root) = root.to_str() else {
+        return cold(Reason::ExternalInputs);
+    };
+    let mut digest = StableHasher::new();
+    digest
+        .str_field("repodna-live-graph-observation-v1")
+        .str_field(env!("CARGO_PKG_VERSION"))
+        .str_field(repodna_core::model::metadata::SCHEMA_VERSION)
+        .str_field(&repodna_parser::ANALYZER_VERSION.to_string())
+        .str_field(std::env::consts::OS)
+        .str_field(std::env::consts::ARCH)
+        .str_field(root)
+        .str_field(&config);
+    digest
+        .str_field("prepared-files")
+        .field(&(input.files.len() as u64).to_le_bytes())
+        .str_field("prepared-packages")
+        .field(&(input.packages.len() as u64).to_le_bytes())
+        .str_field("prepared-entries")
+        .field(&(input.declared_entrypoints.len() as u64).to_le_bytes())
+        .str_field("prepared-dependencies")
+        .field(&(input.declared_dependencies.len() as u64).to_le_bytes())
+        .str_field("prepared-edge-limit")
+        .field(&(input.max_file_edges as u64).to_le_bytes());
+    for stage in stages.iter() {
+        digest.str_field("stage").str_field(stage.id());
+    }
+    for pattern in &scan.ignore_patterns {
+        cancel.check()?;
+        if pattern.len() > 16_384 {
+            return cold(Reason::ObservationBudget);
+        }
+        digest.str_field("ignore").str_field(pattern);
+    }
+    for attribute in &scan.attribute_files {
+        cancel.check()?;
+        if attribute.len() > 16_384 {
+            return cold(Reason::ObservationBudget);
+        }
+        digest.str_field("attributes").str_field(attribute);
+    }
+    let mut previous = None;
+    for file in &scan.files {
+        cancel.check()?;
+        let record = &file.record;
+        let path = record.path.as_str();
+        let Some(bytes) = &file.sha256 else {
+            return cold(Reason::IncompleteInputs);
+        };
+        if record.skipped.is_some() || previous.is_some_and(|p| p >= path) {
+            return cold(Reason::IncompleteInputs);
+        }
+        if path.is_empty() || path.len() > 16_384 {
+            return cold(Reason::ObservationBudget);
+        }
+        previous = Some(path);
+        digest
+            .str_field("file")
+            .str_field(path)
+            .field(bytes)
+            .field(&record.bytes.to_le_bytes())
+            .str_field(&format!("{:?}", record.category))
+            .str_field(record.language.as_deref().unwrap_or(""))
+            .field(&record.code_lines().to_le_bytes())
+            .field(&[
+                record.binary.into(),
+                record.generated.into(),
+                record.vendored.into(),
+            ]);
+        if let Some(mode) = file.mode {
+            digest.field(&mode.to_le_bytes());
+        } else {
+            digest.field(&[]);
+        }
+    }
+    cancel.check()?;
+    Ok(GraphInputObservation::Complete(GraphInputIdentity(
+        digest.finish_hex(),
+    )))
+}
+
+fn qualified_graph_observation(
+    observed: GraphInputObservation,
+    report: &repodna_core::model::architecture::ArchitectureReport,
+) -> GraphInputObservation {
+    if matches!(&observed, GraphInputObservation::Complete(_))
+        && (report.status != SectionStatus::Analyzed || report.file_edges_truncated)
+    {
+        GraphInputObservation::Cold(GraphColdReason::IncompleteInputs)
+    } else {
+        observed
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn graph_observation_never_promotes_truncated_or_partial_architecture() {
+    use repodna_core::model::architecture::ArchitectureReport;
+    let candidate = GraphInputObservation::Complete(GraphInputIdentity("fixture".into()));
+    let mut report = ArchitectureReport {
+        status: SectionStatus::Analyzed,
+        ..ArchitectureReport::default()
+    };
+    assert_eq!(
+        qualified_graph_observation(candidate.clone(), &report),
+        candidate
+    );
+    report.file_edges_truncated = true;
+    assert!(matches!(
+        qualified_graph_observation(candidate.clone(), &report),
+        GraphInputObservation::Cold(GraphColdReason::IncompleteInputs)
+    ));
+    report.file_edges_truncated = false;
+    report.status = SectionStatus::Partial;
+    assert!(matches!(
+        qualified_graph_observation(candidate, &report),
+        GraphInputObservation::Cold(GraphColdReason::IncompleteInputs)
+    ));
+    let existing = GraphInputObservation::Cold(GraphColdReason::ObservationBudget);
+    assert_eq!(
+        qualified_graph_observation(existing.clone(), &report),
+        existing
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn graph_capture_requires_complete_live_inputs_and_binds_configuration_and_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.rs");
+    std::fs::write(&path, "fn main() {}\n").unwrap();
+    let config = Config::default();
+    let mut request = AnalysisRequest::new(InputSpec::Directory(dir.path().to_path_buf()), config);
+    request.config.analysis.profile = repodna_core::config::AnalysisProfile::ArchitectureOnly;
+    let cancel = CancellationToken::new();
+    let capture = |request: &AnalysisRequest| {
+        analyze_with_graph_input_capture(request, &cancel)
+            .unwrap()
+            .1
+    };
+    let first = capture(&request);
+    assert!(first.same_observed_inputs(&capture(&request)));
+    request.config.analysis.max_file_edges += 1;
+    let changed_configuration = capture(&request);
+    assert!(matches!(
+        &changed_configuration,
+        GraphInputObservation::Complete(_)
+    ));
+    assert!(!first.same_observed_inputs(&changed_configuration));
+    request.config.analysis.max_file_edges -= 1;
+    std::fs::write(&path, "fn main() { }\n").unwrap();
+    let changed_source = capture(&request);
+    assert!(matches!(
+        &changed_source,
+        GraphInputObservation::Complete(_)
+    ));
+    assert!(!first.same_observed_inputs(&changed_source));
+    for preset in [
+        repodna_core::config::PrivacyPreset::Share,
+        repodna_core::config::PrivacyPreset::Public,
+    ] {
+        request.config.report.privacy = preset;
+        let (dna, observation) = analyze_with_graph_input_capture(&request, &cancel).unwrap();
+        assert_eq!(dna.architecture.status, SectionStatus::Analyzed);
+        assert!(matches!(
+            observation,
+            GraphInputObservation::Cold(GraphColdReason::NonLocalPrivacy)
+        ));
+    }
+    request.config.report.privacy = repodna_core::config::PrivacyPreset::Local;
+    request.config.analysis.max_file_bytes = 1;
+    assert!(matches!(
+        capture(&request),
+        GraphInputObservation::Cold(GraphColdReason::IncompleteInputs)
+    ));
+}
+/// Runs a full analysis and separately captures local architecture input evidence.
+/// The normal graph is always built; this is not a cache or a freshness proof.
+///
+/// # Errors
+/// Propagates the normal analysis or cancellation error.
+pub fn analyze_with_graph_input_capture(
+    request: &AnalysisRequest,
+    cancel: &CancellationToken,
+) -> Result<(RepositoryDna, GraphInputObservation), EngineError> {
+    let mut observation = GraphInputObservation::Cold(GraphColdReason::NotAnalyzed);
+    let dna = analyze_inner(request, cancel, None, Some(&mut observation), None, None)?;
+    Ok((dna, observation))
+}
+
+/// Additional transient observations for a single local analysis.
+#[derive(Debug)]
+pub struct LocalArchitectureCapture {
+    pub cargo: CargoDeclarationCapture,
+    pub npm: repodna_dependencies::ObservedPairs,
+}
+
+pub fn analyze_with_local_architecture_capture(
+    request: &AnalysisRequest,
+    cancel: &CancellationToken,
+) -> Result<(RepositoryDna, LocalArchitectureCapture), EngineError> {
+    let mut cargo = CargoDeclarationCapture::NotAnalyzed;
+    let mut npm = repodna_dependencies::ObservedPairs::Unavailable;
+    let dna = analyze_inner(
+        request,
+        cancel,
+        Some(&mut cargo),
+        None,
+        Some(&mut npm),
+        None,
+    )?;
+    Ok((dna, LocalArchitectureCapture { cargo, npm }))
+}
+
+// pipeline.rs imports; ref_replay exports only the opaque types/functions required by engine.
+use repodna_architecture::reference_replay::{
+    CompletedReferenceMemo, ReferenceNamespace, ReferenceRun,
+};
+
+/// Opt-in local, in-process reference-resolution session. No disk/cache configuration.
+#[derive(Default)]
+pub struct LocalArchitectureReferenceSession {
+    last: Option<CompletedReferenceMemo>,
+}
+
+/// Runs full analysis. Only the bounded file-reference lookup substage may use this session.
+///
+/// # Errors
+/// Returns ordinary analysis/cancellation errors; failed calls leave the prior session intact.
+pub fn analyze_with_local_reference_session(
+    request: &AnalysisRequest,
+    cancel: &CancellationToken,
+    session: &mut LocalArchitectureReferenceSession,
+) -> Result<RepositoryDna, EngineError> {
+    let mut pending = None;
+    let replay = PipelineReferenceReplay {
+        previous: session.last.as_ref(),
+        pending: &mut pending,
+    };
+    let dna = analyze_inner(request, cancel, None, None, None, Some(replay))?;
+    // This final cancellation read is the publication linearization point.
+    // Cancellation observed through this point prevents any change. A later cancellation
+    // does not retroactively fail an already completed synchronous run.
+    cancel.check()?;
+    if let Some(completed) = pending {
+        session.last = Some(completed);
+    }
+    Ok(dna)
+}
+
+struct PipelineReferenceReplay<'a> {
+    previous: Option<&'a CompletedReferenceMemo>,
+    pending: &'a mut Option<CompletedReferenceMemo>,
+}
+
+fn run_reference_session_architecture(
+    request: &AnalysisRequest,
+    root: &std::path::Path,
+    scan: &crate::scan::ScanResult,
+    dependencies: &DependencyAnalysis,
+    cancel: &CancellationToken,
+    replay: PipelineReferenceReplay<'_>,
+) -> Result<repodna_architecture::ArchitectureOutput, repodna_core::cancel::Cancelled> {
+    with_architecture_input(scan, dependencies, &request.config, |input| {
+        let observed = observe_graph_inputs(request, root, scan, dependencies, input, cancel)?;
+        if !matches!(&observed, GraphInputObservation::Complete(_)) {
+            return repodna_architecture::analyze(input, cancel);
+        }
+        let Some(namespace) = reference_replay_namespace(request, root, input, cancel)? else {
+            return repodna_architecture::analyze(input, cancel);
+        };
+        let mut run = ReferenceRun::start(namespace, replay.previous);
+        let source_digest = |index: usize| scan.files.get(index).and_then(|file| file.sha256);
+        let output = repodna_architecture::analysis::analyze_with_cross_run_reference_memo(
+            input,
+            cancel,
+            &mut run,
+            &source_digest,
+        )?;
+        cancel.check()?;
+        if matches!(
+            qualified_graph_observation(observed, &output.report),
+            GraphInputObservation::Complete(_)
+        ) {
+            *replay.pending = Some(run.into_complete());
+        }
+        Ok(output)
+    })
+}
+
+// Call only on the existing complete, local, fresh-input branch before graph analysis.
+// Does not use a recorded artifact or a cache to obtain any inputs.
+fn reference_replay_namespace(
+    request: &AnalysisRequest,
+    root: &std::path::Path,
+    input: &repodna_architecture::ArchitectureInput<'_>,
+    cancel: &CancellationToken,
+) -> Result<Option<ReferenceNamespace>, repodna_core::cancel::Cancelled> {
+    const MAX_FILES: usize = 32_768;
+    const MAX_PATH_BYTES: usize = 4 * 1024 * 1024;
+    if input.files.len() > MAX_FILES {
+        return Ok(None);
+    }
+    let Ok(config) = request.config.to_toml() else {
+        return Ok(None);
+    };
+    let mut hash = StableHasher::new();
+    hash.str_field("repodna-file-reference-resolver-v1")
+        .str_field(env!("CARGO_PKG_VERSION"))
+        .str_field(repodna_core::model::metadata::SCHEMA_VERSION)
+        .field(root.as_os_str().as_encoded_bytes())
+        .str_field(&config)
+        .str_field(std::env::consts::OS)
+        .str_field(std::env::consts::ARCH);
+    let mut budget = MAX_PATH_BYTES;
+    let mut previous = None;
+    for file in input.files {
+        cancel.check()?;
+        let Some(remaining) = budget.checked_sub(file.path.len()) else {
+            return Ok(None);
+        };
+        if file.path.is_empty() || previous.is_some_and(|old| old >= file.path) {
+            return Ok(None);
+        }
+        previous = Some(file.path);
+        budget = remaining;
+        hash.str_field(file.path);
+    }
+    Ok(hash
+        .finish_hex()
+        .as_bytes()
+        .try_into()
+        .ok()
+        .map(ReferenceNamespace))
+}
+#[cfg(test)]
+#[test]
+fn local_reference_session_matches_cold_graph_before_and_after_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let source = base.join("app.py");
+    std::fs::write(&source, "path = './assets/data.json'\n").unwrap();
+    std::fs::create_dir(base.join("assets")).unwrap();
+    let target = base.join("assets/data.json");
+    std::fs::write(&target, "{}").unwrap();
+    let mut request =
+        AnalysisRequest::new(InputSpec::Directory(base.to_path_buf()), Config::default());
+    request.config.analysis.profile = repodna_core::config::AnalysisProfile::ArchitectureOnly;
+    let mut session = LocalArchitectureReferenceSession::default();
+    let cancel = CancellationToken::new();
+    let cold = analyze(&request, &cancel).unwrap();
+    let initial = analyze_with_local_reference_session(&request, &cancel, &mut session).unwrap();
+    assert!(session.last.is_some(), "fixture must exercise publication");
+    assert_eq!(initial.architecture, cold.architecture);
+    let warm = analyze_with_local_reference_session(&request, &cancel, &mut session).unwrap();
+    assert_eq!(warm.architecture, cold.architecture);
+
+    std::fs::remove_file(&target).unwrap();
+    let expected = analyze(&request, &cancel).unwrap();
+    let changed = analyze_with_local_reference_session(&request, &cancel, &mut session).unwrap();
+    assert_eq!(changed.architecture, expected.architecture);
+    assert_ne!(
+        changed.architecture.file_edges,
+        initial.architecture.file_edges
+    );
+
+    let already_cancelled = CancellationToken::new();
+    already_cancelled.cancel();
+    assert!(
+        analyze_with_local_reference_session(&request, &already_cancelled, &mut session).is_err()
+    );
+    assert!(session.last.is_some());
+    assert_eq!(
+        analyze_with_local_reference_session(&request, &cancel, &mut session)
+            .unwrap()
+            .architecture,
+        expected.architecture,
+    );
+}
+
+pub fn analyze_with_cargo_capture(
+    request: &AnalysisRequest,
+    cancel: &CancellationToken,
+) -> Result<(RepositoryDna, CargoDeclarationCapture), EngineError> {
+    let mut capture = CargoDeclarationCapture::NotAnalyzed;
+    let dna = analyze_inner(request, cancel, Some(&mut capture), None, None, None)?;
+    Ok((dna, capture))
+}
+
 /// Runs an analysis and returns the artifact.
 ///
 /// # Errors
@@ -337,6 +827,17 @@ fn scrub_locations(dna: &mut RepositoryDna, needles: &[String]) {
 pub fn analyze(
     request: &AnalysisRequest,
     cancel: &CancellationToken,
+) -> Result<RepositoryDna, EngineError> {
+    analyze_inner(request, cancel, None, None, None, None)
+}
+
+fn analyze_inner(
+    request: &AnalysisRequest,
+    cancel: &CancellationToken,
+    mut capture: Option<&mut CargoDeclarationCapture>,
+    observation: Option<&mut GraphInputObservation>,
+    npm_capture: Option<&mut repodna_dependencies::ObservedPairs>,
+    replay: Option<PipelineReferenceReplay<'_>>,
 ) -> Result<RepositoryDna, EngineError> {
     let started = Instant::now();
     let config = &request.config;
@@ -481,10 +982,17 @@ pub fn analyze(
         recorder.record(Stage::Git, AnalyzerStatus::Skipped, not_enabled(config));
     }
 
+    if let Some(npm) = npm_capture {
+        if matches!(&request.input, InputSpec::Directory(_)) {
+            *npm = repodna_dependencies::observe_same_scan_npm_pairs(&scan.contents);
+        }
+    }
+
     // Manifests and lockfiles; they also feed architecture and project detection.
     let dependencies = if stages.contains(Stage::Dependencies) {
         let begun = recorder.begin(Stage::Dependencies);
-        let dependencies = run_dependencies(&scan.contents);
+        let dependencies =
+            run_dependencies_with_cargo_capture(&scan.contents, capture.as_deref_mut());
         let message = count(
             dependencies.report.manifests.len() as u64,
             "manifest or lockfile",
@@ -504,7 +1012,7 @@ pub fn analyze(
             not_enabled(config),
         );
         if stages.contains(Stage::Architecture) || stages.contains(Stage::Project) {
-            run_dependencies(&scan.contents)
+            run_dependencies_with_cargo_capture(&scan.contents, capture.as_deref_mut())
         } else {
             DependencyAnalysis::default()
         }
@@ -514,7 +1022,24 @@ pub fn analyze(
     // Architecture.
     let architecture = if stages.contains(Stage::Architecture) {
         let begun = recorder.begin(Stage::Architecture);
-        let output = run_architecture(&scan, &dependencies, config, cancel)?;
+        let output = if let Some(replay) = replay {
+            run_reference_session_architecture(request, root, &scan, &dependencies, cancel, replay)?
+        } else if let Some(observation) = observation {
+            with_architecture_input(&scan, &dependencies, config, |input| {
+                let observed =
+                    observe_graph_inputs(request, root, &scan, &dependencies, input, cancel)?;
+                let output = if matches!(&observed, GraphInputObservation::Complete(_)) {
+                    repodna_architecture::analyze_with_local_reference_memo(input, cancel)?
+                } else {
+                    repodna_architecture::analyze(input, cancel)?
+                };
+                cancel.check()?;
+                *observation = qualified_graph_observation(observed, &output.report);
+                Ok::<_, repodna_core::cancel::Cancelled>(output)
+            })?
+        } else {
+            run_architecture(&scan, &dependencies, config, cancel)?
+        };
         let message = format!(
             "{}, {}",
             count(output.report.modules.len() as u64, "module", "modules"),
@@ -824,6 +1349,14 @@ pub fn analyze(
     if let Some(output) = architecture {
         dna.architecture = output.report;
     }
+    findings.extend(repodna_quality::debt::debt_findings(
+        &dna.structure,
+        &dna.code_quality,
+        &dna.git,
+        &dna.architecture,
+        &config.thresholds,
+        cancel,
+    )?);
     dna.findings = findings;
 
     // Plugins and other extensions.

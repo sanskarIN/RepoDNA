@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::pipeline::CargoDeclarationCapture;
 use repodna_core::confidence::Confidence;
 use repodna_core::evidence::Evidence;
 use repodna_core::finding::{Finding, FindingCategory};
@@ -13,7 +14,10 @@ use repodna_core::model::dependencies::{
 use repodna_core::model::git::FileHistoryRecord;
 use repodna_core::severity::Severity;
 use repodna_core::time::Timestamp;
-use repodna_dependencies::{DependencyAnalysis, DependencyFile, analyze, is_dependency_file};
+use repodna_dependencies::{
+    DependencyAnalysis, DependencyFile, analyze, analyze_with_cargo_declarations,
+    is_dependency_file,
+};
 
 /// Packages listed in the concentration view.
 const MAX_CONCENTRATION: usize = 10;
@@ -33,6 +37,26 @@ pub fn run_dependencies(contents: &BTreeMap<String, String>) -> DependencyAnalys
         .map(|(path, content)| DependencyFile { path, content })
         .collect();
     analyze(&files)
+}
+
+pub(super) fn run_dependencies_with_cargo_capture(
+    contents: &BTreeMap<String, String>,
+    capture: Option<&mut CargoDeclarationCapture>,
+) -> DependencyAnalysis {
+    let Some(capture) = capture else {
+        return run_dependencies(contents);
+    };
+    let files: Vec<_> = contents
+        .iter()
+        .filter(|(path, _)| is_dependency_file(path))
+        .map(|(path, content)| DependencyFile { path, content })
+        .collect();
+    let (analysis, rows) = analyze_with_cargo_declarations(&files);
+    *capture = rows.map_or(
+        CargoDeclarationCapture::InputLimitExceeded,
+        CargoDeclarationCapture::Captured,
+    );
+    analysis
 }
 
 /// Adds import concentration (from architecture) and stale-manifest signals (from history).

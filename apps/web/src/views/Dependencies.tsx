@@ -14,7 +14,7 @@ import {
 } from "../components/common";
 import { DataTable } from "../components/DataTable";
 import { count } from "../lib/names";
-import { useRoute } from "../lib/router";
+import { href, useRoute } from "../lib/router";
 import { useDataset } from "../state";
 
 const SCOPES: readonly (readonly ["all" | DependencyScope, string])[] = [
@@ -63,6 +63,7 @@ export function Dependencies() {
         nothing and contacts no registry.
       </PageHeader>
       <SectionStatus status={report.status} notes={report.notes} />
+      <p><a href={href("/dependency-evidence")}>Review recorded lockfile relationships</a> for Cargo and npm.</p>
       <div className="tiles">
         <Tile
           label="External dependencies"

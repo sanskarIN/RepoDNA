@@ -1,0 +1,7 @@
+.maintenance-view .maintenance-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .65rem; }
+.maintenance-view .maintenance-metrics dd { margin: .12rem 0; }
+.maintenance-view .maintenance-lead + .maintenance-lead { border-block-start: 1px solid var(--line); margin-block-start: 1rem; padding-block-start: .7rem; }
+.maintenance-view .maintenance-lead code { white-space: normal; overflow-wrap: anywhere; }
+.maintenance-view .maintenance-lead summary { cursor: pointer; }
+.maintenance-view .maintenance-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.maintenance-view .maintenance-controls select { max-inline-size: 100%; }

@@ -64,19 +64,29 @@ pub fn run_architecture(
     config: &Config,
     cancel: &CancellationToken,
 ) -> Result<ArchitectureOutput, Cancelled> {
+    with_architecture_input(scan, dependencies, config, |input| {
+        repodna_architecture::analyze(input, cancel)
+    })
+}
+
+/// Prepares the exact same ordered inputs for both observation and execution.
+/// The callback cannot retain borrows of the local vectors.
+pub(crate) fn with_architecture_input<T>(
+    scan: &ScanResult,
+    dependencies: &DependencyAnalysis,
+    config: &Config,
+    use_input: impl FnOnce(&ArchitectureInput<'_>) -> T,
+) -> T {
     let files = source_files(scan);
     let declared = declared_dependencies(dependencies);
-    repodna_architecture::analyze(
-        &ArchitectureInput {
-            files: &files,
-            packages: &dependencies.packages,
-            workspace: dependencies.workspace.as_ref(),
-            declared_entrypoints: &dependencies.entrypoints,
-            declared_dependencies: &declared,
-            max_file_edges: usize::try_from(config.analysis.max_file_edges).unwrap_or(usize::MAX),
-        },
-        cancel,
-    )
+    use_input(&ArchitectureInput {
+        files: &files,
+        packages: &dependencies.packages,
+        workspace: dependencies.workspace.as_ref(),
+        declared_entrypoints: &dependencies.entrypoints,
+        declared_dependencies: &declared,
+        max_file_edges: usize::try_from(config.analysis.max_file_edges).unwrap_or(usize::MAX),
+    })
 }
 
 /// Runs quality analysis over first-party code.

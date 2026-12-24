@@ -9,15 +9,23 @@
 //! code, and reflection are invisible, and the report says so in its method notes.
 
 pub mod analysis;
+pub mod boundary;
+pub mod compare;
 pub mod entrypoints;
 pub mod findings;
 pub mod graph;
+pub mod graph_observations;
 pub mod impact;
 pub mod interactions;
 pub mod modules;
+#[doc(hidden)]
+pub mod reference_replay;
 pub mod resolve;
+pub mod workspace_observations;
 
-pub use analysis::{ArchitectureInput, ArchitectureOutput, analyze};
+pub use analysis::{
+    ArchitectureInput, ArchitectureOutput, analyze, analyze_with_local_reference_memo,
+};
 
 use repodna_parser::FileAnalysis;
 
