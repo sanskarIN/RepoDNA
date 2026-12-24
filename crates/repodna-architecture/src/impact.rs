@@ -517,8 +517,14 @@ pub fn analyze_impact(
     }
 
     let mut rejected_records = 0;
-    let mut inventory = BTreeMap::new();
-    for record in &structure.files {
+    let mut inventory: BTreeMap<&str, Option<_>> = BTreeMap::new();
+    let structure_files = if structure.status.has_results() {
+        structure.files.as_slice()
+    } else {
+        rejected_records += structure.files.len();
+        &[]
+    };
+    for record in structure_files {
         cancellation(cancel)?;
         if !canonical_artifact(&record.path) {
             rejected_records += 1;
@@ -528,8 +534,7 @@ pub fn analyze_impact(
             .entry(record.path.as_str())
             .and_modify(|old| {
                 // A duplicate record is ambiguous, independent of input order.
-                rejected_records += 1;
-                *old = None;
+                rejected_records += 1 + usize::from(old.take().is_some());
             })
             .or_insert(Some(record));
     }
@@ -552,7 +557,10 @@ pub fn analyze_impact(
             rejected_records += 1;
         }
     }
-    let mut file_nodes: BTreeSet<_> = inventory.keys().copied().collect();
+    let mut file_nodes: BTreeSet<_> = inventory
+        .iter()
+        .filter_map(|(&id, record)| record.map(|_| id))
+        .collect();
     for edge in file_edges {
         cancellation(cancel)?;
         if edge.confidence != Confidence::Unavailable
@@ -590,13 +598,12 @@ pub fn analyze_impact(
     let change_rows: Vec<_> = changes
         .iter()
         .map(|path| {
-            let module = inventory
-                .get(path.as_str())
-                .and_then(|row| *row)
+            let record = inventory.get(path.as_str()).and_then(|row| *row);
+            let module = record
                 .and_then(|record| record.module.as_deref())
                 .filter(|id| module_index.positions.contains_key(id))
                 .map(str::to_owned);
-            let observation = if inventory.contains_key(path.as_str()) {
+            let observation = if record.is_some() {
                 ChangeObservation::InInventory
             } else if file_index.positions.contains_key(path.as_str()) {
                 ChangeObservation::EdgeOnly
@@ -856,6 +863,78 @@ mod tests {
                 ChangeObservation::EdgeOnly
             ]
         );
+    }
+
+    #[test]
+    fn contradictory_structure_cannot_seed_modules_or_label_tests() {
+        for status in [SectionStatus::Skipped, SectionStatus::Unavailable] {
+            let mut dna = graph();
+            dna.structure.status = status;
+            module(&mut dna, "lib");
+            file(&mut dna, "src/root", "lib", FileCategory::Source);
+            file(&mut dna, "tests/caller", "lib", FileCategory::Test);
+            file(&mut dna, "src/orphan", "lib", FileCategory::Source);
+            edge(&mut dna, "tests/caller", "src/root", Confidence::High);
+
+            let report = analyze(&dna, &["src/root", "src/orphan"], 4, 10);
+            assert_eq!(report.structure_status, status);
+            assert_eq!(report.rejected_records, 3);
+            assert_eq!(report.changes[0].observation, ChangeObservation::Unobserved);
+            assert_eq!(report.changes[1].observation, ChangeObservation::EdgeOnly);
+            assert!(report.changes.iter().all(|row| row.module.is_none()));
+            assert_eq!(report.modules.seeds, 0);
+            assert_eq!(report.files.seeds, 1);
+            assert_eq!(report.files.matched, 1);
+            assert_eq!(report.files.potential_tests, 0);
+            assert!(!report.files.dependents[0].potential_test);
+        }
+    }
+
+    #[test]
+    fn ambiguous_inventory_does_not_make_a_file_observed_or_a_seed() {
+        let mut dna = graph();
+        module(&mut dna, "lib");
+        file(&mut dna, "src/root", "lib", FileCategory::Source);
+        file(&mut dna, "src/root", "lib", FileCategory::Test);
+        file(&mut dna, "src/root", "lib", FileCategory::Source);
+
+        let report = analyze(&dna, &["src/root"], 4, 10);
+        assert_eq!(report.rejected_records, 3);
+        assert_eq!(report.changes[0].observation, ChangeObservation::Unobserved);
+        assert_eq!(report.files.seeds, 0);
+        assert_eq!(report.modules.seeds, 0);
+        assert!(report.changes[0].module.is_none());
+
+        edge(&mut dna, "src/caller", "src/root", Confidence::High);
+        let report = analyze(&dna, &["src/root"], 4, 10);
+        assert_eq!(report.changes[0].observation, ChangeObservation::EdgeOnly);
+        assert_eq!(report.files.seeds, 1);
+        assert_eq!(report.files.matched, 1);
+        assert_eq!(report.modules.seeds, 0);
+        dna.structure.files.reverse();
+        assert_eq!(report, analyze(&dna, &["src/root"], 4, 10));
+    }
+
+    #[test]
+    fn partial_structure_keeps_independently_observed_test_metadata() {
+        let mut dna = graph();
+        dna.structure.status = SectionStatus::Partial;
+        module(&mut dna, "lib");
+        file(&mut dna, "src/root", "lib", FileCategory::Source);
+        file(&mut dna, "tests/caller", "lib", FileCategory::Test);
+        edge(&mut dna, "tests/caller", "src/root", Confidence::High);
+
+        let report = analyze(&dna, &["src/root"], 4, 10);
+        assert_eq!(report.structure_status, SectionStatus::Partial);
+        assert_eq!(
+            report.changes[0].observation,
+            ChangeObservation::InInventory
+        );
+        assert_eq!(report.changes[0].module.as_deref(), Some("lib"));
+        assert_eq!(report.modules.seeds, 1);
+        assert_eq!(report.files.potential_tests, 1);
+        assert!(report.files.dependents[0].potential_test);
+        assert_eq!(report.rejected_records, 0);
     }
 
     #[test]
