@@ -1,6 +1,6 @@
 # Offline preflight for one architecture's unpublished Windows release trial files.
 # Cross-checks each Windows MSI and setup EXE against the same run's exact
-# SHA256SUMS.txt and validates the NSIS setup EXE's version resources.
+# SHA256SUMS.txt and checks MSI identity and NSIS setup EXE version resources.
 # Does not install, run, or publish any package.
 [CmdletBinding()]
 param(
@@ -63,10 +63,12 @@ foreach ($name in $files) {
     Write-Host "Verified SHA-256: $name"
 }
 
-$metadataChecker = Join-Path $PSScriptRoot '..\desktop\check-installer-metadata.ps1'
-if (-not (Test-Path -LiteralPath $metadataChecker -PathType Leaf)) {
-    throw "RepoDNA NSIS metadata checker is missing from this checkout: $metadataChecker"
+foreach ($checker in @('check-msi-metadata.ps1', 'check-installer-metadata.ps1')) {
+    $metadataChecker = Join-Path $PSScriptRoot "..\desktop\$checker"
+    if (-not (Test-Path -LiteralPath $metadataChecker -PathType Leaf)) {
+        throw "RepoDNA metadata checker is missing from this checkout: $metadataChecker"
+    }
+    & $metadataChecker -Directory $Directory -Version $Version -Architecture $Architecture
 }
-& $metadataChecker -Directory $Directory -Version $Version -Architecture $Architecture
 Write-Host "PASS: RepoDNA $Version $Architecture trial package preflight."
 Write-Host 'Native clean installation, upgrade, launch and uninstall still require physical Windows QA.'
