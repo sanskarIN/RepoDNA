@@ -60,7 +60,11 @@ fn effective_count(weights: impl IntoIterator<Item = f64>) -> Option<f64> {
 fn resolution_rate(dna: &RepositoryDna) -> Option<f64> {
     let architecture = &dna.architecture;
     let attempted = architecture.resolved_imports + architecture.unresolved_imports;
-    (attempted > 0).then(|| architecture.resolved_imports as f64 / attempted as f64)
+    if attempted == 0 {
+        None
+    } else {
+        Some(architecture.resolved_imports as f64 / attempted as f64)
+    }
 }
 
 fn git_confidence(dna: &RepositoryDna) -> Confidence {
