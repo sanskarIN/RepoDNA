@@ -34,13 +34,15 @@ sends nothing anywhere unless you ask it to.
 ## Release status
 
 **Current stable downloads:** [latest published RepoDNA release](https://github.com/sanskarIN/RepoDNA/releases/latest).
-At the November 30, 2026 release-preparation checkpoint, v1.5.5 was the
-published maintenance release; it improved recent-analysis retention,
-restoration, concurrent saves, and cancellation handling. See its
-[versioned release record](https://github.com/sanskarIN/RepoDNA/releases/tag/v1.5.5).
-The v1.6.0 feature work was qualified separately for December 1; check the
-latest-release link before assuming a particular version has been published.
-The hosted GitHub Pages interface can update independently of tagged binaries.
+Choose the CLI archive or desktop installer for your operating system and
+architecture. Use the checksum file attached to that same release, when
+provided, to verify the downloaded asset. See the [release history](https://github.com/sanskarIN/RepoDNA/releases)
+for older versions and notes.
+
+The hosted [GitHub Pages interface](https://sanskarin.github.io/RepoDNA/) updates
+independently of tagged binaries. The contents of a release manifest bundle do
+not establish what is available through WinGet; see the
+[WinGet instructions](docs/winget.md) for checking the community catalog.
 
 ## Contents
 
@@ -626,10 +628,7 @@ public issues.
 
 ## Roadmap
 
-The v1.5.5 maintenance line improved browser recent-analysis storage and
-recovery. v1.6.0 adds broader repository intelligence; confirm that it has
-been published on the [latest releases page](https://github.com/sanskarIN/RepoDNA/releases/latest).
-See the [changelog](CHANGELOG.md) and [version boundary](docs/reviewing-changes.md).
+See the [version boundary](docs/reviewing-changes.md) when comparing release and development work.
 Longer-term work includes lexical analysis for more languages, deeper import
 resolution, package-manager distribution such as Homebrew and Scoop, and editor
 integrations. See the [review guide](docs/reviewing-changes.md). The [roadmap](ROADMAP.md) lists what is planned
