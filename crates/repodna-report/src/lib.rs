@@ -23,6 +23,7 @@ pub mod onboarding;
 pub mod palette;
 pub mod png;
 pub mod privacy;
+pub mod redaction;
 pub mod report;
 pub mod sarif;
 pub mod sections;
@@ -37,5 +38,9 @@ pub use csv::{CsvTable, csv};
 pub use error::ReportError;
 pub use onboarding::{BundleFile, onboarding_bundle};
 pub use privacy::apply_privacy;
+pub use redaction::{
+    RedactionPolicy, RedactionSummary, redact_artifact, redact_csv_cell, redact_csv_row,
+    redact_findings, redact_markdown, redact_text,
+};
 pub use report::{PROJECT_URL, ReportOptions, html_report, json_report, markdown_report};
 pub use sections::{Section, SectionSet};
