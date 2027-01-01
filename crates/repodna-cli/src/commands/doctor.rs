@@ -78,16 +78,30 @@ fn checks(ctx: &Ctx) -> Vec<Check> {
                 )),
             }
             if let Ok(stats) = store.cache_stats() {
-                checks.push(check(
-                    "cache",
-                    Status::Ok,
-                    format!(
-                        "{} file analyses cached ({})",
-                        stats.entries,
-                        repodna_report::text::bytes(stats.bytes)
-                    ),
-                    ErrorKind::Storage,
-                ));
+                match store.verify_cache() {
+                    Ok(health) if health.corrupt_entries > 0 => checks.push(check(
+                        "cache",
+                        Status::Warn,
+                        format!(
+                            "{} file analyses cached ({}), {} corrupt ({}); run `repodna cache repair`",
+                            stats.entries,
+                            repodna_report::text::bytes(stats.bytes),
+                            health.corrupt_entries,
+                            repodna_report::text::bytes(health.corrupt_bytes)
+                        ),
+                        ErrorKind::Storage,
+                    )),
+                    _ => checks.push(check(
+                        "cache",
+                        Status::Ok,
+                        format!(
+                            "{} file analyses cached ({})",
+                            stats.entries,
+                            repodna_report::text::bytes(stats.bytes)
+                        ),
+                        ErrorKind::Storage,
+                    )),
+                }
             }
         }
         Err(error) => checks.push(check(

@@ -19,7 +19,7 @@ pub mod store;
 
 pub use cache::{CacheStats, DEFAULT_CACHE_LIMIT};
 pub use error::StoreError;
-pub use maintenance::{RepairReport, ResetReport, StoreStats, repair, reset};
+pub use maintenance::{CacheHealth, RepairReport, ResetReport, StoreStats, repair, reset};
 pub use paths::{StorePaths, config_file, data_home};
 
 pub use store::{

@@ -10,7 +10,7 @@
 //! versions are rejected with an actionable error.
 
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -102,8 +102,17 @@ pub fn parse_artifact(json: &str) -> Result<LoadedArtifact> {
 }
 
 /// Reads and parses an artifact file.
+///
+/// Rejects symbolic links and non-regular files, and caps reads at [`MAX_ARTIFACT_BYTES`]
+/// even if the file grows after the initial metadata check.
 pub fn read_artifact(path: &Path) -> Result<LoadedArtifact> {
-    let metadata = fs::metadata(path).map_err(|source| CoreError::io(path, source))?;
+    let metadata = fs::symlink_metadata(path).map_err(|source| CoreError::io(path, source))?;
+    if !metadata.file_type().is_file() {
+        return Err(CoreError::InvalidArtifact(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
     if metadata.len() > MAX_ARTIFACT_BYTES {
         return Err(CoreError::InvalidArtifact(format!(
             "{} is larger than the {} MiB artifact limit",
@@ -111,7 +120,21 @@ pub fn read_artifact(path: &Path) -> Result<LoadedArtifact> {
             MAX_ARTIFACT_BYTES / (1024 * 1024)
         )));
     }
-    let text = fs::read_to_string(path).map_err(|source| CoreError::io(path, source))?;
+    let file = File::open(path).map_err(|source| CoreError::io(path, source))?;
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    file.take(MAX_ARTIFACT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| CoreError::io(path, source))?;
+    if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
+        return Err(CoreError::InvalidArtifact(format!(
+            "{} is larger than the {} MiB artifact limit",
+            path.display(),
+            MAX_ARTIFACT_BYTES / (1024 * 1024)
+        )));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        CoreError::InvalidArtifact(format!("{} is not valid UTF-8", path.display()))
+    })?;
     parse_artifact(&text)
 }
 
@@ -155,7 +178,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, path)
+        rename_atomic(&temporary, path)
     })();
     if let Err(source) = result {
         // Best effort: never leave temporary files behind.
@@ -163,6 +186,38 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         return Err(CoreError::io(path, source));
     }
     Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn is_transient_windows_rename_error(raw_os_error: Option<i32>) -> bool {
+    // ERROR_ACCESS_DENIED (5) and ERROR_SHARING_VIOLATION (32) occur transiently on Windows
+    // when antivirus or search indexers briefly hold a read handle on the destination file.
+    matches!(raw_os_error, Some(5 | 32))
+}
+
+#[cfg(windows)]
+fn rename_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
+    const MAX_ATTEMPTS: usize = 5;
+    let mut delay = std::time::Duration::from_millis(10);
+    for attempt in 0..MAX_ATTEMPTS {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if attempt + 1 < MAX_ATTEMPTS
+                    && is_transient_windows_rename_error(error.raw_os_error()) =>
+            {
+                std::thread::sleep(delay);
+                delay = delay.saturating_mul(2);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("loop always returns on the final attempt")
+}
+
+#[cfg(not(windows))]
+fn rename_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::rename(from, to)
 }
 
 #[cfg(test)]
@@ -259,5 +314,28 @@ mod tests {
         write_atomic(&path, b"first").unwrap();
         write_atomic(&path, b"second").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+    }
+
+    #[test]
+    fn read_artifact_rejects_directories_and_invalid_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            read_artifact(dir.path()).unwrap_err(),
+            CoreError::InvalidArtifact(_)
+        ));
+        let invalid = dir.path().join("bad.json");
+        fs::write(&invalid, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(matches!(
+            read_artifact(&invalid).unwrap_err(),
+            CoreError::InvalidArtifact(_)
+        ));
+    }
+
+    #[test]
+    fn classifies_transient_windows_rename_errors() {
+        assert!(is_transient_windows_rename_error(Some(5)));
+        assert!(is_transient_windows_rename_error(Some(32)));
+        assert!(!is_transient_windows_rename_error(Some(2)));
+        assert!(!is_transient_windows_rename_error(None));
     }
 }
