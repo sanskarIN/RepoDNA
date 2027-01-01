@@ -9,6 +9,7 @@
 //! code, and reflection are invisible, and the report says so in its method notes.
 
 pub mod analysis;
+pub mod diagnostics;
 pub mod entrypoints;
 pub mod findings;
 pub mod graph;
@@ -18,6 +19,11 @@ pub mod modules;
 pub mod resolve;
 
 pub use analysis::{ArchitectureInput, ArchitectureOutput, analyze};
+pub use diagnostics::{
+    ArchitectureDiagnosticsReport, CouplingSummary, CycleBreakSuggestion, DiagnosticsOptions,
+    LayerRule, LayerViolation, ModuleCoupling, ModuleRole, StableDependencyViolation,
+    default_layer_rules, diagnose_architecture,
+};
 
 use repodna_parser::FileAnalysis;
 
