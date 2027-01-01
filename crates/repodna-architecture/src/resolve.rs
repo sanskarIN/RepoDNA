@@ -1142,6 +1142,25 @@ impl<'a> Resolver<'a> {
                 internal(file, Confidence::Medium)
             });
         }
+        if let Some(rest) = specifier.strip_prefix("~~/") {
+            return [child_path(root, rest)]
+                .iter()
+                .find_map(|base| self.js_file(base))
+                .map_or(Resolution::Unresolved, |file| {
+                    internal(file, Confidence::Medium)
+                });
+        }
+        if let Some(rest) = specifier.strip_prefix("$lib/") {
+            return [
+                child_path(root, &format!("src/lib/{rest}")),
+                child_path(root, &format!("lib/{rest}")),
+            ]
+            .iter()
+            .find_map(|base| self.js_file(base))
+            .map_or(Resolution::Unresolved, |file| {
+                internal(file, Confidence::Medium)
+            });
+        }
         if let Some(rest) = specifier
             .strip_prefix("@/")
             .or_else(|| specifier.strip_prefix("~/"))
@@ -1157,6 +1176,14 @@ impl<'a> Resolver<'a> {
             });
         }
         if specifier.starts_with("node:")
+            || specifier.starts_with("bun:")
+            || specifier.starts_with("jsr:")
+            || specifier.starts_with("virtual:")
+            || specifier.starts_with("astro:")
+            || specifier.starts_with("cloudflare:")
+            || specifier.starts_with("$app/")
+            || specifier.starts_with("$env/")
+            || specifier == "$service-worker"
             || specifier.contains("://")
             || specifier.starts_with("data:")
         {
@@ -2252,5 +2279,69 @@ mod tests {
         assert_eq!(rust_module_path("src/a/mod.rs", "src"), vec!["a"]);
         assert!(rust_module_path("src/lib.rs", "src").is_empty());
         assert!(rust_module_path("tests/cli.rs", "tests").is_empty());
+    }
+
+    #[test]
+    fn resolves_modern_js_framework_aliases_and_ignores_virtual_modules() {
+        let fixture = Fixture::new(&[
+            (
+                "apps/web/src/routes/page.ts",
+                concat!(
+                    "import { helper } from '$lib/helper';\n",
+                    "import config from '~~/app.config';\n",
+                    "import { page } from '$app/stores';\n",
+                    "import { PUBLIC_URL } from '$env/static/public';\n",
+                    "import { test } from 'bun:test';\n",
+                    "import { registerSW } from 'virtual:pwa-register';\n",
+                    "import { getCollection } from 'astro:content';\n",
+                    "import { WorkerEntrypoint } from 'cloudflare:workers';\n"
+                ),
+            ),
+            ("apps/web/src/lib/helper.ts", "export const helper = 1;\n"),
+            ("apps/web/app.config.ts", "export default {};\n"),
+        ]);
+        let packages = [PackageBoundary {
+            name: "@app/web".into(),
+            ecosystem: "npm".into(),
+            path: "apps/web".into(),
+            manifest: "apps/web/package.json".into(),
+            file_count: 3,
+        }];
+        let sources = fixture.sources();
+        let resolver = Resolver::new(&sources, &packages);
+        let imports = &sources[0].analysis.unwrap().imports;
+        let resolved: Vec<(&str, Resolution)> = imports
+            .iter()
+            .map(|imp| (imp.specifier.as_str(), resolver.resolve(0, imp)))
+            .collect();
+        assert_eq!(
+            resolved[0],
+            (
+                "$lib/helper",
+                Resolution::Internal {
+                    targets: vec![1],
+                    confidence: Confidence::Medium,
+                    package_level: false,
+                }
+            )
+        );
+        assert_eq!(
+            resolved[1],
+            (
+                "~~/app.config",
+                Resolution::Internal {
+                    targets: vec![2],
+                    confidence: Confidence::Medium,
+                    package_level: false,
+                }
+            )
+        );
+        for (spec, outcome) in &resolved[2..] {
+            assert_eq!(
+                *outcome,
+                Resolution::Ignored,
+                "expected Ignored for virtual/runtime specifier {spec}"
+            );
+        }
     }
 }
