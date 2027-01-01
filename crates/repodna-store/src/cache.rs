@@ -5,6 +5,7 @@
 //! means the file is analyzed again next time. When the cache grows beyond its limit, the
 //! least recently used entries are evicted.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 
 use flate2::Compression;
@@ -26,6 +27,9 @@ pub const DEFAULT_CACHE_LIMIT: u64 = 256 * 1024 * 1024;
 /// Largest decompressed entry accepted, a guard against corrupted data.
 const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Maximum cache keys fetched per SQLite `IN (...)` query.
+const GET_MANY_BATCH: usize = 250;
+
 /// Size of the cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CacheStats {
@@ -45,9 +49,12 @@ fn encode(analysis: &FileAnalysis) -> Option<Vec<u8>> {
 fn decode(bytes: &[u8]) -> Option<FileAnalysis> {
     let mut json = Vec::new();
     DeflateDecoder::new(bytes)
-        .take(MAX_ENTRY_BYTES)
+        .take(MAX_ENTRY_BYTES + 1)
         .read_to_end(&mut json)
         .ok()?;
+    if json.len() as u64 > MAX_ENTRY_BYTES {
+        return None;
+    }
     serde_json::from_slice(&json).ok()
 }
 
@@ -113,7 +120,7 @@ impl Store {
     }
 
     fn touch_used(&self) -> Result<(), StoreError> {
-        let keys = std::mem::take(
+        let mut keys = std::mem::take(
             &mut *self
                 .touched
                 .lock()
@@ -122,6 +129,8 @@ impl Store {
         if keys.is_empty() {
             return Ok(());
         }
+        keys.sort_unstable();
+        keys.dedup();
         let now = Timestamp::now().unix();
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
@@ -134,6 +143,32 @@ impl Store {
         }
         transaction.commit()?;
         Ok(())
+    }
+
+    fn purge_corrupt(&self) -> Result<u64, StoreError> {
+        let mut keys = std::mem::take(
+            &mut *self
+                .corrupt
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        let mut removed = 0u64;
+        {
+            let mut delete =
+                transaction.prepare("DELETE FROM cache_entries WHERE key = ?1 AND kind = ?2")?;
+            for key in &keys {
+                removed += delete.execute(params![key, FILE_ANALYSIS])? as u64;
+            }
+        }
+        transaction.commit()?;
+        Ok(removed)
     }
 
     fn store_entries(&self, entries: &[(String, &FileAnalysis)]) -> Result<(), StoreError> {
@@ -175,12 +210,80 @@ impl AnalysisCache for Store {
             )
             .optional()
             .ok()??;
-        let analysis = decode(&bytes)?;
+        let Some(analysis) = decode(&bytes) else {
+            self.corrupt
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(key.to_owned());
+            return None;
+        };
         self.touched
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(key.to_owned());
         Some(analysis)
+    }
+
+    fn get_many(&self, keys: &[&str]) -> HashMap<String, FileAnalysis> {
+        if keys.is_empty() {
+            return HashMap::new();
+        }
+        let mut seen = HashSet::with_capacity(keys.len());
+        let unique: Vec<&str> = keys
+            .iter()
+            .copied()
+            .filter(|key| seen.insert(*key))
+            .collect();
+        let mut found = HashMap::with_capacity(unique.len());
+        let mut hits = Vec::new();
+        let mut corrupt = Vec::new();
+        {
+            let connection = self.lock();
+            for chunk in unique.chunks(GET_MANY_BATCH) {
+                let placeholders = std::iter::repeat_n("?", chunk.len())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let sql = format!(
+                    "SELECT key, value FROM cache_entries WHERE kind = ? AND key IN ({placeholders})"
+                );
+                let Ok(mut statement) = connection.prepare(&sql) else {
+                    continue;
+                };
+                let params = std::iter::once(FILE_ANALYSIS).chain(chunk.iter().copied());
+                let Ok(mut rows) = statement.query(rusqlite::params_from_iter(params)) else {
+                    continue;
+                };
+                while let Ok(Some(row)) = rows.next() {
+                    let Ok(key) = row.get::<_, String>(0) else {
+                        continue;
+                    };
+                    let Ok(bytes) = row.get::<_, Vec<u8>>(1) else {
+                        corrupt.push(key);
+                        continue;
+                    };
+                    match decode(&bytes) {
+                        Some(analysis) => {
+                            hits.push(key.clone());
+                            found.insert(key, analysis);
+                        }
+                        None => corrupt.push(key),
+                    }
+                }
+            }
+        }
+        if !hits.is_empty() {
+            self.touched
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(hits);
+        }
+        if !corrupt.is_empty() {
+            self.corrupt
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(corrupt);
+        }
+        found
     }
 
     fn put(&self, entries: &[(String, &FileAnalysis)]) {
@@ -189,6 +292,7 @@ impl AnalysisCache for Store {
     }
 
     fn finish(&self) {
+        let _ = self.purge_corrupt();
         let _ = self.touch_used();
         let _ = self.evict_cache(self.cache_limit);
     }
@@ -295,5 +399,58 @@ mod tests {
         assert_eq!(first.cache_misses, 1);
         assert_eq!(second.cache_hits, 1);
         assert_eq!(first.files[0].analysis, second.files[0].analysis);
+    }
+
+    #[test]
+    fn get_many_fetches_large_batches_and_deduplicates_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StorePaths::new(dir.path())).unwrap();
+        let a = analysis(
+            "pub fn batched() -> usize { 42 }
+",
+        );
+        let keys: Vec<String> = (0..320).map(|i| format!("batch-k{i}")).collect();
+        let entries: Vec<(String, &FileAnalysis)> = keys.iter().map(|k| (k.clone(), &a)).collect();
+        store.put(&entries);
+
+        let mut query: Vec<&str> = keys.iter().map(String::as_str).collect();
+        query.push("batch-k0");
+        query.push("batch-k150");
+        query.push("missing-key");
+        let fetched = store.get_many(&query);
+        assert_eq!(fetched.len(), 320);
+        assert_eq!(fetched.get("batch-k0"), Some(&a));
+        assert_eq!(fetched.get("batch-k319"), Some(&a));
+        assert!(!fetched.contains_key("missing-key"));
+        assert!(store.get_many(&[]).is_empty());
+        store.finish();
+        assert_eq!(store.cache_stats().unwrap().entries, 320);
+    }
+
+    #[test]
+    fn purges_corrupt_entries_on_finish_while_preserving_valid_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StorePaths::new(dir.path())).unwrap();
+        let valid = analysis(
+            "pub fn ok() {}
+",
+        );
+        store.put(&[("good".to_owned(), &valid)]);
+        store
+            .lock()
+            .execute(
+                "INSERT INTO cache_entries (key, kind, value, bytes, created_at, last_used_at) VALUES ('bad1', ?1, x'00ff', 2, 0, 0), ('bad2', ?1, x'deadbeef', 4, 0, 0)",
+                [FILE_ANALYSIS],
+            )
+            .unwrap();
+        assert_eq!(store.cache_stats().unwrap().entries, 3);
+
+        let fetched = store.get_many(&["good", "bad1", "bad2"]);
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(fetched.get("good"), Some(&valid));
+
+        store.finish();
+        assert_eq!(store.cache_stats().unwrap().entries, 1);
+        assert_eq!(store.get("good"), Some(valid));
     }
 }

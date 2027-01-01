@@ -185,6 +185,8 @@ pub struct Store {
     pub(crate) paths: StorePaths,
     /// Cache keys read since the last bookkeeping pass.
     pub(crate) touched: Mutex<Vec<String>>,
+    /// Corrupt cache keys observed since the last bookkeeping pass, queued for removal.
+    pub(crate) corrupt: Mutex<Vec<String>>,
     /// Size limit of the analysis cache in compressed bytes.
     pub(crate) cache_limit: u64,
 }
@@ -363,6 +365,7 @@ impl Store {
             connection: Mutex::new(connection),
             paths,
             touched: Mutex::new(Vec::new()),
+            corrupt: Mutex::new(Vec::new()),
             cache_limit: crate::cache::DEFAULT_CACHE_LIMIT,
         })
     }
