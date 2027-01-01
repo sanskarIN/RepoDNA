@@ -144,10 +144,20 @@ impl Extractor<'_> {
                 .push(format!("{relative}: version-control metadata"));
             return Ok(None);
         }
+        if relative.split('/').any(is_unsafe_windows_segment) {
+            self.skipped
+                .push(format!("{relative}: unsafe Windows path component"));
+            return Ok(None);
+        }
         Ok(Some(relative))
     }
 
-    fn write(&mut self, relative: &str, reader: &mut dyn Read) -> Result<(), ArchiveError> {
+    fn write(
+        &mut self,
+        relative: &str,
+        reader: &mut dyn Read,
+        compressed_size: Option<u64>,
+    ) -> Result<(), ArchiveError> {
         let path = self.destination.join(relative);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|source| ArchiveError::Io {
@@ -175,10 +185,22 @@ impl Extractor<'_> {
             written += read as u64;
             self.total += read as u64;
             if written > self.limits.max_entry_bytes {
+                drop(file);
+                let _ = fs::remove_file(&path);
                 return Err(ArchiveError::LimitExceeded("per-file size"));
             }
             if self.total > self.limits.max_total_bytes {
+                drop(file);
+                let _ = fs::remove_file(&path);
                 return Err(ArchiveError::LimitExceeded("total size"));
+            }
+            if let Some(compressed) = compressed_size {
+                let denom = compressed.max(1);
+                if written > 1024 * 1024 && written / denom > self.limits.max_compression_ratio {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(ArchiveError::LimitExceeded("compression ratio"));
+                }
             }
             file.write_all(&buffer[..read])
                 .map_err(|source| ArchiveError::Io {
@@ -263,7 +285,7 @@ fn extract_zip(path: &Path, file: File, extractor: &mut Extractor<'_>) -> Result
         {
             return Err(ArchiveError::LimitExceeded("compression ratio"));
         }
-        extractor.write(&relative, &mut entry)?;
+        extractor.write(&relative, &mut entry, Some(compressed))?;
     }
     Ok(())
 }
@@ -301,9 +323,50 @@ fn extract_tar<R: Read>(
                 .push(format!("{relative}: {entry_type:?} entry"));
             continue;
         }
-        extractor.write(&relative, &mut entry)?;
+        extractor.write(&relative, &mut entry, None)?;
     }
     Ok(())
+}
+
+/// Returns `true` when a path segment is unsafe or invalid on Windows filesystems:
+/// reserved DOS device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`),
+/// trailing dots or spaces, ASCII control characters, or Windows-illegal characters.
+fn is_unsafe_windows_segment(segment: &str) -> bool {
+    if segment.ends_with(['.', ' ']) {
+        return true;
+    }
+    if segment
+        .chars()
+        .any(|c| c < '\x20' || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+    {
+        return true;
+    }
+    let stem = segment.split('.').next().unwrap_or(segment);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 /// Returns the only entry of `directory` when it is a directory (e.g. `project-main/`).
@@ -451,6 +514,54 @@ mod tests {
         assert!(extracted.root.join("hello.txt").is_file());
         assert!(!extracted.root.join("link").exists());
         assert_eq!(extracted.skipped.len(), 1);
+    }
+
+    #[test]
+    fn skips_windows_reserved_and_unsafe_archive_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = zip_bytes(&[
+            ("project/src/main.rs", b"fn main() {}"),
+            ("project/CON", b"device"),
+            ("project/nested/nul.txt", b"device"),
+            ("project/COM1.rs", b"device"),
+            ("project/trailing.", b"dot"),
+            ("project/space ", b"space"),
+            ("project/bad:name.txt", b"colon"),
+        ]);
+        let archive = write_archive(dir.path(), "windows-unsafe.zip", &bytes);
+        let extracted = extract(&archive, ArchiveLimits::default()).unwrap();
+        assert_eq!(extracted.files, 1);
+        assert!(extracted.root.join("src/main.rs").is_file());
+        assert_eq!(extracted.skipped.len(), 6);
+        assert!(
+            extracted
+                .skipped
+                .iter()
+                .all(|entry| entry.contains("unsafe Windows path component"))
+        );
+    }
+
+    #[test]
+    fn enforces_observed_compression_ratio_during_streaming() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = vec![b'z'; 2 * 1024 * 1024];
+        let mut cursor = Cursor::new(&payload);
+        let mut extractor = Extractor {
+            destination: dir.path(),
+            limits: ArchiveLimits::default(),
+            entries: 0,
+            total: 0,
+            files: 0,
+            skipped: Vec::new(),
+        };
+        let error = extractor
+            .write("bomb.txt", &mut cursor, Some(1024))
+            .unwrap_err();
+        assert!(
+            matches!(error, ArchiveError::LimitExceeded("compression ratio")),
+            "{error}"
+        );
+        assert!(!dir.path().join("bomb.txt").exists());
     }
 
     #[test]
