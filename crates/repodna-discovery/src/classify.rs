@@ -77,6 +77,23 @@ const BUILD_OUTPUT_DIRS: &[&str] = &[
     "DerivedData",
     ".dart_tool",
     ".output",
+    ".astro",
+    ".vite",
+    ".rollup.cache",
+    ".rspack-cache",
+    ".wrangler",
+    ".vercel",
+    ".netlify",
+    ".expo",
+    ".storybook-static",
+    "storybook-static",
+    ".ruff_cache",
+    ".zig-cache",
+    "zig-out",
+    "cmake-build-debug",
+    "cmake-build-release",
+    ".venv",
+    "venv",
 ];
 
 const IDE_DIRS: &[&str] = &[
@@ -130,6 +147,19 @@ const GENERATED_SUFFIXES: &[&str] = &[
     ".generated.js",
     ".generated.rs",
     "_generated.rs",
+    ".pb.rs",
+    ".tonic.rs",
+    ".serde.rs",
+    ".graphql.ts",
+    ".graphql.tsx",
+    ".gql.ts",
+    ".swagger.ts",
+    ".openapi.ts",
+    ".d.mts.map",
+    ".d.cts.map",
+    ".min.cjs",
+    ".bundle.mjs",
+    ".chunk.mjs",
     ".pyc",
 ];
 
@@ -160,6 +190,9 @@ const LOCKFILES: &[&str] = &[
     "conan.lock",
     "Cartfile.resolved",
     "shard.lock",
+    "pixi.lock",
+    "vcpkg-lock.json",
+    "gleam.lock",
 ];
 
 const MANIFESTS: &[&str] = &[
@@ -206,6 +239,11 @@ const MANIFESTS: &[&str] = &[
     "cabal.project",
     "dub.json",
     "Project.toml",
+    "pixi.toml",
+    "gleam.toml",
+    "build.zig.zon",
+    "buf.yaml",
+    "buf.gen.yaml",
 ];
 const MANIFEST_EXTENSIONS: &[&str] = &["csproj", "fsproj", "vbproj", "gemspec", "cabal", "nimble"];
 
@@ -973,5 +1011,53 @@ mod tests {
     fn detects_example_paths() {
         assert!(is_example_path("examples/basic/main.rs"));
         assert!(!is_example_path("src/example.rs"));
+    }
+
+    #[test]
+    fn classifies_modern_build_outputs_generated_suffixes_and_manifests() {
+        for path in [
+            ".vite/deps/chunk.js",
+            ".astro/types.d.ts",
+            ".wrangler/state/db.sqlite",
+            "zig-out/bin/app",
+            ".ruff_cache/CACHEDIR.TAG",
+            "cmake-build-release/app",
+            ".venv/lib/python3.14/site.py",
+        ] {
+            assert_eq!(
+                category(path, Some(Programming)),
+                FileCategory::BuildOutput,
+                "expected BuildOutput for {path}"
+            );
+        }
+        for path in [
+            "src/proto/service.pb.rs",
+            "src/proto/client.tonic.rs",
+            "web/src/api/schema.graphql.ts",
+            "web/src/api/client.openapi.ts",
+            "dist-assets/app.bundle.mjs",
+        ] {
+            let result = classify(path, Some(Programming), &ClassificationOverrides::default());
+            assert_eq!(
+                result.category,
+                FileCategory::Generated,
+                "expected Generated for {path}"
+            );
+            assert!(result.generated);
+        }
+        for path in ["pixi.lock", "vcpkg-lock.json", "gleam.lock"] {
+            assert_eq!(
+                category(path, Some(Data)),
+                FileCategory::Lockfile,
+                "expected Lockfile for {path}"
+            );
+        }
+        for path in ["pixi.toml", "gleam.toml", "build.zig.zon", "buf.yaml"] {
+            assert_eq!(
+                category(path, Some(Data)),
+                FileCategory::Manifest,
+                "expected Manifest for {path}"
+            );
+        }
     }
 }

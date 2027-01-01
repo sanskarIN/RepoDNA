@@ -82,11 +82,12 @@ fn conventional(file: &SourceFile<'_>) -> Option<Convention> {
                     "Cargo builds main.rs as a binary crate root",
                     whole_file(),
                 )
-            } else if path.starts_with("src/bin/") || path.contains("/src/bin/") {
+            } else if paths::parent(path) == "src/bin" || paths::parent(path).ends_with("/src/bin")
+            {
                 Convention::new(
                     EntrypointKind::Binary,
                     Confidence::High,
-                    "Cargo builds files in src/bin as binaries",
+                    "Cargo builds files directly in src/bin as binaries",
                     whole_file(),
                 )
             } else if name == "lib.rs" && parent_name == "src" {
@@ -209,14 +210,30 @@ fn conventional(file: &SourceFile<'_>) -> Option<Convention> {
             }
         }
         "c" | "cpp" | "objective-c" => {
-            let main = main_function(file, &["main", "wmain", "WinMain"])?;
-            Convention::new(
-                EntrypointKind::Binary,
-                Confidence::Medium,
-                "Defines the main function",
-                symbol_evidence(path, main),
-            )
+            if let Some(main) = main_function(file, &["main", "wmain", "WinMain", "wWinMain"]) {
+                Convention::new(
+                    EntrypointKind::Binary,
+                    Confidence::Medium,
+                    "Defines the main function",
+                    symbol_evidence(path, main),
+                )
+            } else if let Some(dll_main) = main_function(file, &["DllMain"]) {
+                Convention::new(
+                    EntrypointKind::Library,
+                    Confidence::Medium,
+                    "Defines a Windows DLL entrypoint (DllMain)",
+                    symbol_evidence(path, dll_main),
+                )
+            } else {
+                None
+            }
         }
+        "zig" if name == "main.zig" && parent_name == "src" => Convention::new(
+            EntrypointKind::Binary,
+            Confidence::High,
+            "src/main.zig is the conventional Zig executable root",
+            whole_file(),
+        ),
         "swift" if name == "main.swift" => Convention::new(
             EntrypointKind::Binary,
             Confidence::High,
@@ -445,5 +462,46 @@ mod tests {
         let mut sorted = found.clone();
         sorted.sort_by(display_order);
         assert_eq!(sorted, found);
+    }
+
+    #[test]
+    fn skips_cargo_bin_submodules_and_detects_windows_c_entrypoints() {
+        let analyzed = analyze(&[
+            ("src/bin/single.rs", "fn main() {}\n"),
+            ("src/bin/multi/main.rs", "fn main() {}\n"),
+            ("src/bin/multi/helper.rs", "pub fn run() {}\n"),
+            ("crates/cli/src/bin/app/sub/util.rs", "pub fn help() {}\n"),
+            (
+                "win/gui.cpp",
+                "int wWinMain(void* hInstance) { return 0; }\n",
+            ),
+            (
+                "win/plugin.c",
+                "int DllMain(void* module, unsigned long reason) { return 1; }\n",
+            ),
+        ]);
+        let files = sources(&analyzed);
+        let found = detect_entrypoints(&files, &[]);
+        let summary: Vec<(&str, EntrypointKind, Confidence)> = found
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.kind, entry.confidence))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "src/bin/multi/main.rs",
+                    EntrypointKind::Binary,
+                    Confidence::High
+                ),
+                (
+                    "src/bin/single.rs",
+                    EntrypointKind::Binary,
+                    Confidence::High
+                ),
+                ("win/gui.cpp", EntrypointKind::Binary, Confidence::Medium),
+                ("win/plugin.c", EntrypointKind::Library, Confidence::Medium),
+            ]
+        );
     }
 }
