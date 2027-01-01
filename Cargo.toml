@@ -78,7 +78,7 @@ ctrlc = "3.5.2"
 terminal_size = "0.4.4"
 
 # Local server (loopback only)
-tiny_http = "0.12.0"
+tiny_http = "0.12.2"
 getrandom = "0.4.3"
 toml_edit = "0.25.15"
 
