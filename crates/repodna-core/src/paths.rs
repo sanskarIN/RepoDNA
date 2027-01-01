@@ -20,6 +20,9 @@ use std::path::{Component, Path};
 /// assert_eq!(normalize_relative("../outside"), None);
 /// ```
 pub fn normalize_relative(path: &str) -> Option<String> {
+    if path.contains('\0') {
+        return None;
+    }
     let unified = path.replace('\\', "/");
     if unified.starts_with('/') || has_windows_prefix(&unified) {
         return None;
@@ -56,14 +59,86 @@ fn has_windows_prefix(path: &str) -> bool {
 /// Returns `None` when `path` is outside `root` or contains components (such as `..`)
 /// that cannot be represented safely.
 pub fn relative_to(root: &Path, path: &Path) -> Option<String> {
-    let relative = path.strip_prefix(root).ok()?;
-    let mut segments = Vec::new();
-    for component in relative.components() {
-        match component {
-            Component::Normal(part) => segments.push(part.to_string_lossy().into_owned()),
-            Component::CurDir => {}
-            _ => return None,
+    if let Ok(relative) = path.strip_prefix(root) {
+        let mut segments = Vec::new();
+        for component in relative.components() {
+            match component {
+                Component::Normal(part) => {
+                    let part = part.to_string_lossy();
+                    if part.contains('\0') {
+                        return None;
+                    }
+                    segments.push(part.into_owned());
+                }
+                Component::CurDir => {}
+                _ => return None,
+            }
         }
+        return Some(segments.join("/"));
+    }
+    relative_to_windows_equivalent(root, path)
+}
+
+/// Strips a Windows verbatim prefix (`\\?\` or `\\?\UNC\`) and splits a Windows
+/// absolute path into a case-normalized root key plus its remaining path components.
+fn parse_windows_absolute(raw: &str) -> Option<(String, Vec<&str>)> {
+    let (is_unc, rest) = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        (true, unc)
+    } else if let Some(verbatim) = raw.strip_prefix(r"\\?\") {
+        (false, verbatim)
+    } else if let Some(unc) = raw.strip_prefix(r"\\") {
+        (true, unc)
+    } else {
+        (false, raw)
+    };
+
+    if is_unc {
+        let mut parts = rest.split(['\\', '/']).filter(|s| !s.is_empty());
+        let server = parts.next()?.to_ascii_lowercase();
+        let share = parts.next()?.to_ascii_lowercase();
+        let tail: Vec<&str> = parts.collect();
+        return Some((format!("//{server}/{share}"), tail));
+    }
+
+    if has_windows_prefix(rest) {
+        let drive = rest.as_bytes()[0].to_ascii_lowercase() as char;
+        let after_drive = &rest[2..];
+        if !after_drive.starts_with(['\\', '/']) {
+            return None;
+        }
+        let tail: Vec<&str> = after_drive
+            .split(['\\', '/'])
+            .filter(|s| !s.is_empty())
+            .collect();
+        return Some((format!("{drive}:"), tail));
+    }
+
+    None
+}
+
+fn relative_to_windows_equivalent(root: &Path, path: &Path) -> Option<String> {
+    let (root_prefix, root_parts) = parse_windows_absolute(root.to_str()?)?;
+    let (path_prefix, path_parts) = parse_windows_absolute(path.to_str()?)?;
+    if root_prefix != path_prefix || path_parts.len() < root_parts.len() {
+        return None;
+    }
+    if root_parts.contains(&"..") || path_parts.contains(&"..") {
+        return None;
+    }
+    for (r, p) in root_parts.iter().zip(path_parts.iter()) {
+        if *r != *p {
+            return None;
+        }
+    }
+    let mut segments = Vec::new();
+    for part in &path_parts[root_parts.len()..] {
+        if *part == "." {
+            continue;
+        }
+        if part.contains('\0') {
+            return None;
+        }
+        segments.push(*part);
     }
     Some(segments.join("/"))
 }
@@ -296,6 +371,55 @@ mod tests {
         assert_eq!(prefix("a/b", 0), "");
         assert_eq!(depth("a/b/c"), 3);
         assert_eq!(depth(""), 0);
+    }
+
+    #[test]
+    fn rejects_nul_bytes_in_relative_paths() {
+        assert_eq!(normalize_relative("src/lib\0.rs"), None);
+        assert_eq!(join("src", "lib\0.rs"), None);
+        assert_eq!(join("src\0", "lib.rs"), None);
+    }
+
+    #[test]
+    fn relative_to_handles_windows_verbatim_unc_and_drive_case() {
+        assert_eq!(
+            relative_to(
+                Path::new(r"E:\Projects\RepoDNA"),
+                Path::new(r"\\?\E:\Projects\RepoDNA\src\lib.rs")
+            )
+            .as_deref(),
+            Some("src/lib.rs")
+        );
+        assert_eq!(
+            relative_to(
+                Path::new(r"\\?\e:\Projects\RepoDNA"),
+                Path::new(r"E:\Projects\RepoDNA\crates\core\lib.rs")
+            )
+            .as_deref(),
+            Some("crates/core/lib.rs")
+        );
+        assert_eq!(
+            relative_to(
+                Path::new(r"\\SERVER\Share\Repo"),
+                Path::new(r"\\?\UNC\server\share\Repo\src\main.rs")
+            )
+            .as_deref(),
+            Some("src/main.rs")
+        );
+        assert_eq!(
+            relative_to(
+                Path::new(r"E:\Projects\RepoDNA"),
+                Path::new(r"\\?\D:\Projects\RepoDNA\src\lib.rs")
+            ),
+            None
+        );
+        assert_eq!(
+            relative_to(
+                Path::new(r"E:\Projects\RepoDNA"),
+                Path::new(r"\\?\E:\Projects\RepoDNA\..\other\lib.rs")
+            ),
+            None
+        );
     }
 
     #[test]
