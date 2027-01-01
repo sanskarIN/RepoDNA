@@ -7,10 +7,14 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use flate2::read::DeflateDecoder;
 use repodna_core::io::read_artifact;
 use repodna_core::time::Timestamp;
+use repodna_parser::FileAnalysis;
+use rusqlite::params;
 
 use crate::cache::CacheStats;
 use crate::store::{REPOSITORY_FILE, checked_artifact_name, parse_kind};
@@ -35,6 +39,38 @@ pub struct StoreStats {
     pub cache: CacheStats,
 }
 
+/// Integrity summary of the per-file analysis cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CacheHealth {
+    /// Total cached per-file analysis entries inspected.
+    pub entries: u64,
+    /// Entries whose compressed payload could not be decoded as a valid file analysis.
+    pub corrupt_entries: u64,
+    /// Compressed bytes occupied by corrupt entries.
+    pub corrupt_bytes: u64,
+}
+
+/// Largest decompressed per-file cache entry accepted during verification.
+const MAX_CACHE_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Kind recorded for per-file analysis entries in `cache_entries`.
+const CACHE_FILE_ANALYSIS_KIND: &str = "file-analysis";
+
+fn cache_entry_is_valid(bytes: &[u8]) -> bool {
+    let mut json = Vec::new();
+    if DeflateDecoder::new(bytes)
+        .take(MAX_CACHE_ENTRY_BYTES + 1)
+        .read_to_end(&mut json)
+        .is_err()
+    {
+        return false;
+    }
+    if json.len() as u64 > MAX_CACHE_ENTRY_BYTES {
+        return false;
+    }
+    serde_json::from_slice::<FileAnalysis>(&json).is_ok()
+}
+
 /// Outcome of [`repair`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepairReport {
@@ -44,6 +80,8 @@ pub struct RepairReport {
     pub indexed: usize,
     /// Artifacts that could not be read.
     pub skipped: Vec<String>,
+    /// Corrupt per-file cache entries removed during repair.
+    pub purged_cache_entries: u64,
 }
 
 /// Outcome of [`reset`].
@@ -211,7 +249,75 @@ impl Store {
                 "{unindexed} stored artifacts are not indexed; `repodna cache repair` indexes them."
             ));
         }
+        let cache_health = self.verify_cache()?;
+        if cache_health.corrupt_entries > 0 {
+            problems.push(format!(
+                "{} corrupt per-file cache {} ({} bytes); `repodna cache repair` removes them.",
+                cache_health.corrupt_entries,
+                if cache_health.corrupt_entries == 1 {
+                    "entry"
+                } else {
+                    "entries"
+                },
+                cache_health.corrupt_bytes
+            ));
+        }
         Ok(problems)
+    }
+
+    /// Verifies that every stored per-file analysis cache entry decompresses and parses cleanly.
+    ///
+    /// This method is read-only and never modifies the database.
+    pub fn verify_cache(&self) -> Result<CacheHealth, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection
+            .prepare("SELECT value, bytes FROM cache_entries WHERE kind = ?1 ORDER BY key")?;
+        let mut rows = statement.query([CACHE_FILE_ANALYSIS_KIND])?;
+        let mut health = CacheHealth::default();
+        while let Some(row) = rows.next()? {
+            health.entries += 1;
+            let value: Vec<u8> = row.get(0)?;
+            let bytes = u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0);
+            if !cache_entry_is_valid(&value) {
+                health.corrupt_entries += 1;
+                health.corrupt_bytes = health.corrupt_bytes.saturating_add(bytes);
+            }
+        }
+        Ok(health)
+    }
+
+    /// Removes unreadable or corrupt per-file analysis cache entries without disturbing valid
+    /// cache rows or stored scan artifacts. Returns the number of entries removed.
+    pub fn purge_corrupt_cache(&self) -> Result<u64, StoreError> {
+        let mut connection = self.lock();
+        let corrupt_keys: Vec<String> = {
+            let mut statement = connection
+                .prepare("SELECT key, value FROM cache_entries WHERE kind = ?1 ORDER BY key")?;
+            let mut rows = statement.query([CACHE_FILE_ANALYSIS_KIND])?;
+            let mut keys = Vec::new();
+            while let Some(row) = rows.next()? {
+                let key: String = row.get(0)?;
+                let value: Vec<u8> = row.get(1)?;
+                if !cache_entry_is_valid(&value) {
+                    keys.push(key);
+                }
+            }
+            keys
+        };
+        if corrupt_keys.is_empty() {
+            return Ok(0);
+        }
+        let transaction = connection.transaction()?;
+        let mut removed = 0u64;
+        {
+            let mut delete =
+                transaction.prepare("DELETE FROM cache_entries WHERE key = ?1 AND kind = ?2")?;
+            for key in &corrupt_keys {
+                removed += delete.execute(params![key, CACHE_FILE_ANALYSIS_KIND])? as u64;
+            }
+        }
+        transaction.commit()?;
+        Ok(removed)
     }
 
     /// Indexes every stored artifact again. Returns the number indexed and the artifacts
@@ -289,11 +395,13 @@ pub fn repair(paths: &StorePaths) -> Result<RepairReport, StoreError> {
         }
     }
     let store = Store::open(paths.clone())?;
+    let purged_cache_entries = store.purge_corrupt_cache()?;
     let (indexed, skipped) = store.rebuild_index()?;
     Ok(RepairReport {
         moved_database,
         indexed,
         skipped,
+        purged_cache_entries,
     })
 }
 
@@ -459,5 +567,69 @@ mod tests {
         assert_eq!(store.repositories().unwrap().len(), 1);
         assert_eq!(store.scans(&location().id(), 10).unwrap().len(), 1);
         assert!(store.check().unwrap().is_empty());
+    }
+
+    #[test]
+    fn verifies_and_repairs_corrupt_cache_entries_without_touching_valid_rows() {
+        use repodna_engine::AnalysisCache;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(dir.path());
+        {
+            let store = Store::open(paths.clone()).unwrap();
+            let valid = FileAnalysis {
+                language: "rust".into(),
+                ..FileAnalysis::default()
+            };
+            store.put("valid-key", &valid);
+            store.finish();
+            store
+                .lock()
+                .execute(
+                    "INSERT INTO cache_entries (key, kind, value, bytes, created_at, last_used_at)
+                     VALUES (?1, ?2, ?3, ?4, 1, 1)",
+                    params![
+                        "corrupt-key",
+                        CACHE_FILE_ANALYSIS_KIND,
+                        b"not-deflate".as_slice(),
+                        11i64
+                    ],
+                )
+                .unwrap();
+
+            let health = store.verify_cache().unwrap();
+            assert_eq!(
+                health,
+                CacheHealth {
+                    entries: 2,
+                    corrupt_entries: 1,
+                    corrupt_bytes: 11,
+                }
+            );
+            let problems = store.check().unwrap();
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.contains("1 corrupt per-file cache entry")),
+                "expected corrupt cache warning in {problems:?}"
+            );
+        }
+
+        let report = repair(&paths).unwrap();
+        assert!(report.moved_database.is_none());
+        assert_eq!(report.purged_cache_entries, 1);
+
+        let store = Store::open(paths.clone()).unwrap();
+        assert_eq!(
+            store.verify_cache().unwrap(),
+            CacheHealth {
+                entries: 1,
+                corrupt_entries: 0,
+                corrupt_bytes: 0,
+            }
+        );
+        assert!(store.check().unwrap().is_empty());
+        assert!(store.get("valid-key").is_some());
+        assert!(store.get("corrupt-key").is_none());
     }
 }

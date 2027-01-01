@@ -46,9 +46,16 @@ const HARDENING: &[&str] = &[
     "protocol.ext.allow=never",
     "-c",
     "protocol.file.allow=never",
+    "-c",
+    "credential.helper=",
+    "-c",
+    "diff.external=",
+    "-c",
+    "core.sshCommand=false",
 ];
 
-/// Environment variables that could point Git at a different repository or object store.
+/// Environment variables that could point Git at a different repository or object store,
+/// or invoke external helpers/prompts.
 const REDIRECTING_VARIABLES: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -58,7 +65,11 @@ const REDIRECTING_VARIABLES: &[&str] = &[
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
     "GIT_EXTERNAL_DIFF",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
     "GIT_SSH_COMMAND_ON_CLONE",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
 ];
 
 /// Default timeout for one Git command.
@@ -142,7 +153,10 @@ impl GitRunner {
         if let Some(repo) = repo {
             command.arg("-C").arg(repo);
         }
-        command.args(HARDENING).args(args);
+        command.args(HARDENING);
+        #[cfg(windows)]
+        command.args(["-c", "core.longpaths=true"]);
+        command.args(args);
         command
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
@@ -624,5 +638,16 @@ mod tests {
         );
         assert_eq!(describe(&["-c", "secret"]), "git command");
         assert_eq!(describe(&[]), "git command");
+    }
+
+    #[test]
+    fn hardening_disables_credential_helpers_external_diff_and_ssh_commands() {
+        assert!(HARDENING.contains(&"credential.helper="));
+        assert!(HARDENING.contains(&"diff.external="));
+        assert!(HARDENING.contains(&"core.sshCommand=false"));
+        assert!(REDIRECTING_VARIABLES.contains(&"GIT_SSH"));
+        assert!(REDIRECTING_VARIABLES.contains(&"GIT_SSH_COMMAND"));
+        assert!(REDIRECTING_VARIABLES.contains(&"GIT_ASKPASS"));
+        assert!(REDIRECTING_VARIABLES.contains(&"SSH_ASKPASS"));
     }
 }
