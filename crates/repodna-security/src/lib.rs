@@ -13,10 +13,15 @@
 pub mod patterns;
 pub mod report;
 pub mod secrets;
+pub mod workflow_audit;
 
 pub use patterns::{PATTERN_RULES, PatternRule, scan_patterns};
 pub use report::{DISCLAIMER, build_report, permission_signals, rule_catalog, security_findings};
 pub use secrets::{PendingSecret, SECRET_RULES, SecretRule, SecretScanner, find_secrets};
+pub use workflow_audit::{
+    WorkflowAuditOptions, WorkflowAuditReport, WorkflowFileSummary, WorkflowFinding,
+    WorkflowRuleId, audit_workflow_yaml, audit_workflows, is_pinned_action_ref, is_workflow_path,
+};
 
 use repodna_core::paths;
 use repodna_parser::{LanguageSpec, ScannedLine, rust_test_lines, scan};
