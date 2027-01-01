@@ -9,6 +9,7 @@
 pub mod aggregate;
 pub mod model;
 pub mod providers;
+pub mod workspace_audit;
 pub mod yaml;
 
 pub use aggregate::{
@@ -17,3 +18,8 @@ pub use aggregate::{
 };
 pub use model::{DeclaredDependency, EcosystemProvider, FileMatch, ParsedLockfile, ParsedManifest};
 pub use providers::builtin_providers;
+pub use workspace_audit::{
+    ConstraintKind, ConstraintRisk, EcosystemHealth, LockfileGap, RiskyConstraintFinding,
+    VersionDrift, WorkspaceAuditReport, audit_workspace, classify_constraint, detect_version_drift,
+    find_risky_constraints, normalize_package_name,
+};
