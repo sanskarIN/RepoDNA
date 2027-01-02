@@ -284,10 +284,9 @@ pub fn is_pinned_action_ref(reference: &str) -> bool {
         return true;
     }
     if let Some(rest) = trimmed.strip_prefix("docker://") {
-        if let Some((_, digest)) = rest.rsplit_once("@sha256:") {
-            return digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
-        }
-        return false;
+        return rest.rsplit_once("@sha256:").is_some_and(|(_, digest)| {
+            digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        });
     }
     if let Some((_, git_ref)) = trimmed.rsplit_once('@') {
         return git_ref.len() == 40 && git_ref.bytes().all(|b| b.is_ascii_hexdigit());
@@ -417,14 +416,12 @@ pub fn audit_workflow_yaml(
         }
 
         // Flush pending checkout if we moved out of its step block.
-        if let Some(ref checkout) = pending_checkout {
-            let is_new_step = code.starts_with("- ") && indent <= checkout.step_indent;
-            let exited_step = indent < checkout.step_indent;
-            if is_new_step || exited_step {
-                if let Some(done) = pending_checkout.take() {
-                    finalize_checkout(path, &done, handles_pull_requests, options, &mut findings);
-                }
-            }
+        let should_flush = pending_checkout.as_ref().is_some_and(|checkout| {
+            (code.starts_with("- ") && indent <= checkout.step_indent)
+                || indent < checkout.step_indent
+        });
+        if should_flush && let Some(done) = pending_checkout.take() {
+            finalize_checkout(path, &done, handles_pull_requests, options, &mut findings);
         }
 
         // Top-level keys (indent == 0).
@@ -478,17 +475,17 @@ pub fn audit_workflow_yaml(
         }
 
         // Job-level `permissions: write-all`.
-        if let Some(rest) = code.strip_prefix("permissions:") {
-            if rest.trim().eq_ignore_ascii_case("write-all") {
-                push_finding(
-                    &mut findings,
-                    WorkflowRuleId::BroadPermissions,
-                    path,
-                    line_no,
-                    "Job grants `permissions: write-all` to GITHUB_TOKEN".to_owned(),
-                    trimmed,
-                );
-            }
+        if let Some(rest) = code.strip_prefix("permissions:")
+            && rest.trim().eq_ignore_ascii_case("write-all")
+        {
+            push_finding(
+                &mut findings,
+                WorkflowRuleId::BroadPermissions,
+                path,
+                line_no,
+                "Job grants `permissions: write-all` to GITHUB_TOKEN".to_owned(),
+                trimmed,
+            );
         }
 
         // Track job boundaries directly under `jobs:`.
@@ -515,56 +512,56 @@ pub fn audit_workflow_yaml(
         }
 
         // Inspect job properties (timeout-minutes, runs-on, reusable workflow uses).
-        if let Some(ref mut job) = current_job {
-            if indent > job.indent {
-                let effective = code.strip_prefix("- ").map(str::trim).unwrap_or(code);
-                if let Some((key, val)) = split_yaml_kv(effective) {
-                    if key == "timeout-minutes" && !val.is_empty() {
-                        job.has_timeout = true;
-                    } else if key == "runs-on" && handles_pull_requests {
-                        let lower_val = val.to_ascii_lowercase();
-                        if lower_val.contains("self-hosted") {
-                            push_finding(
-                                &mut findings,
-                                WorkflowRuleId::SelfHostedRunnerOnPullRequest,
-                                path,
-                                line_no,
-                                format!(
-                                    "Job `{}` runs on a self-hosted runner in a pull-request workflow",
-                                    job.name
-                                ),
-                                trimmed,
-                            );
-                        }
-                    } else if key == "uses" && indent == job.indent + 2 && !code.starts_with('-') {
-                        job.is_reusable_call = true;
+        if let Some(ref mut job) = current_job
+            && indent > job.indent
+        {
+            let effective = code.strip_prefix("- ").map(str::trim).unwrap_or(code);
+            if let Some((key, val)) = split_yaml_kv(effective) {
+                if key == "timeout-minutes" && !val.is_empty() {
+                    job.has_timeout = true;
+                } else if key == "runs-on" && handles_pull_requests {
+                    let lower_val = val.to_ascii_lowercase();
+                    if lower_val.contains("self-hosted") {
+                        push_finding(
+                            &mut findings,
+                            WorkflowRuleId::SelfHostedRunnerOnPullRequest,
+                            path,
+                            line_no,
+                            format!(
+                                "Job `{}` runs on a self-hosted runner in a pull-request workflow",
+                                job.name
+                            ),
+                            trimmed,
+                        );
                     }
+                } else if key == "uses" && indent == job.indent + 2 && !code.starts_with('-') {
+                    job.is_reusable_call = true;
                 }
             }
         }
 
         // Inspect step `with:` keys for an active `actions/checkout` step.
-        if let Some(ref mut checkout) = pending_checkout {
-            if let Some((key, val)) = split_yaml_kv(code) {
-                if key == "persist-credentials" && val.eq_ignore_ascii_case("false") {
-                    checkout.persist_disabled = true;
-                } else if key == "ref"
-                    && has_pull_request_target
-                    && !checkout.flagged_untrusted_ref
-                    && contains_any_case_insensitive(val, UNTRUSTED_PR_CHECKOUT_REFS)
-                {
-                    checkout.flagged_untrusted_ref = true;
-                    push_finding(
-                        &mut findings,
-                        WorkflowRuleId::PullRequestTargetCheckout,
-                        path,
-                        line_no,
-                        format!(
-                            "Checkout under `pull_request_target` references untrusted PR head (`{val}`)"
-                        ),
-                        trimmed,
-                    );
-                }
+        if let Some(ref mut checkout) = pending_checkout
+            && let Some((key, val)) = split_yaml_kv(code)
+        {
+            if key == "persist-credentials" && val.eq_ignore_ascii_case("false") {
+                checkout.persist_disabled = true;
+            } else if key == "ref"
+                && has_pull_request_target
+                && !checkout.flagged_untrusted_ref
+                && contains_any_case_insensitive(val, UNTRUSTED_PR_CHECKOUT_REFS)
+            {
+                checkout.flagged_untrusted_ref = true;
+                push_finding(
+                    &mut findings,
+                    WorkflowRuleId::PullRequestTargetCheckout,
+                    path,
+                    line_no,
+                    format!(
+                        "Checkout under `pull_request_target` references untrusted PR head (`{val}`)"
+                    ),
+                    trimmed,
+                );
             }
         }
 
