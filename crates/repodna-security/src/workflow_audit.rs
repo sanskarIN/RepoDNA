@@ -875,25 +875,28 @@ mod tests {
     #[test]
     fn hardened_workflow_produces_zero_findings() {
         let yaml = format!(
-            "name: CI\n\
-             on:\n\
-               pull_request:\n\
-             permissions:\n\
-               contents: read\n\
-             jobs:\n\
-               test:\n\
-                 runs-on: ubuntu-latest\n\
-                 timeout-minutes: 15\n\
-                 steps:\n\
-                   - uses: actions/checkout@{PINNED_SHA}\n\
-                     with:\n\
-                       persist-credentials: false\n\
-                   - name: Safe env usage\n\
-                     env:\n\
-                       PR_TITLE: ${{{{ github.event.pull_request.title }}}}\n\
-                     run: |\n\
-                       echo \"$PR_TITLE\"\n\
-                       echo \"${{{{ github.sha }}}}\"\n"
+            concat!(
+                "name: CI\n",
+                "on:\n",
+                "  pull_request:\n",
+                "permissions:\n",
+                "  contents: read\n",
+                "jobs:\n",
+                "  test:\n",
+                "    runs-on: ubuntu-latest\n",
+                "    timeout-minutes: 15\n",
+                "    steps:\n",
+                "      - uses: actions/checkout@{sha}\n",
+                "        with:\n",
+                "          persist-credentials: false\n",
+                "      - name: Safe env usage\n",
+                "        env:\n",
+                "          PR_TITLE: ${{{{ github.event.pull_request.title }}}}\n",
+                "        run: |\n",
+                "          echo \"$PR_TITLE\"\n",
+                "          echo \"${{{{ github.sha }}}}\"\n"
+            ),
+            sha = PINNED_SHA
         );
         let (summary, findings) = audit_workflow_yaml(
             ".github/workflows/ci.yml",
