@@ -512,7 +512,7 @@ pub fn audit_workflow_yaml(
         }
 
         // Inspect job properties (timeout-minutes, runs-on, reusable workflow uses).
-        if let Some(ref mut job) = current_job
+        if let Some(job) = current_job.as_mut()
             && indent > job.indent
         {
             let effective = code.strip_prefix("- ").map(str::trim).unwrap_or(code);
@@ -541,7 +541,7 @@ pub fn audit_workflow_yaml(
         }
 
         // Inspect step `with:` keys for an active `actions/checkout` step.
-        if let Some(ref mut checkout) = pending_checkout
+        if let Some(checkout) = pending_checkout.as_mut()
             && let Some((key, val)) = split_yaml_kv(code)
         {
             if key == "persist-credentials" && val.eq_ignore_ascii_case("false") {
@@ -1034,7 +1034,7 @@ jobs:
         assert_eq!(report.total_workflows, 2);
         assert_eq!(report.total_uses, 2);
         assert_eq!(report.pinned_uses, 1);
-        assert_eq!(report.pinning_ratio, 0.5);
+        assert!((report.pinning_ratio - 0.5).abs() < 1e-12);
         assert_eq!(report.warning_count, 1);
         assert_eq!(report.critical_count, 0);
         assert_eq!(report.files[0].path, ".github/workflows/a.yml");
