@@ -20,6 +20,9 @@ Analysis files you open are read in the browser and never sent to the server. Ma
 the [command line](https://www.npmjs.com/package/@sanskarin/repodna):
 `repodna analyze --format json` or `repodna export`.
 
+For scripts, use `npx @sanskarin/repodna-web --port 0 --json`. After binding, the server writes a single JSON line with
+`version`, `host`, `port`, `url`, and `localOnly`. With `--port 0` the assigned port is reported; startup errors still go to stderr.
+
 ## Serve it yourself
 
 The interface is a static application in `dist/`, with relative paths and hash-based
