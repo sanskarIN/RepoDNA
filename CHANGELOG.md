@@ -6,7 +6,52 @@ All notable changes to RepoDNA are documented in this file. The format is based 
 
 ## [Unreleased]
 
-Changes after v1.6.2 will be documented here.
+Changes after v1.6.3 will be documented here.
+
+## [1.6.3] - 2027-01-02
+
+### Added
+
+- Add full-export privacy redaction policies (`None`, `Standard`, `Strict`) for
+  findings, CSV cells (with formula-injection neutralization), and complete
+  `RepositoryDna` artifacts, recording export redaction notices in privacy
+  metadata.
+- Add offline architecture diagnostics covering per-module coupling roles,
+  instability, layer-boundary rules, Stable Dependencies Principle checks, and
+  lowest-cost cycle-break recommendations.
+- Add cross-package workspace dependency auditing for version drift with
+  ecosystem name normalization, risky/unpinned constraint classification, and
+  lockfile coverage gaps.
+- Add repository evolution change-risk scoring, ownership concentration (bus
+  factor) analytics, and dormant-hotspot detection over historical snapshots.
+- Add static GitHub Actions workflow supply-chain auditing for unpinned
+  actions, script injection in `run:` blocks, overly broad `permissions`,
+  `pull_request_target` checkouts, missing job timeouts, and self-hosted
+  runners on pull requests.
+- Add per-file cache integrity verification (`verify_cache`), targeted corrupt
+  entry purging (`purge_corrupt_cache`), and corrupt-cache diagnostics in
+  `repodna doctor`.
+
+### Changed
+
+- Batch incremental file-analysis cache lookups per chunk in the scan engine
+  and SQLite store to reduce per-file SQLite lock and query overhead on large
+  repositories.
+- Improve generated-file classification, Cargo `src/bin` and Windows C/C++
+  (`wWinMain`, `DllMain`) / Zig entrypoint detection, and modern JS/TS
+  framework alias and virtual-module import resolution.
+
+### Fixed
+
+- Harden Windows verbatim/UNC path handling and NUL-byte rejection in core path
+  utilities, enforce streaming archive compression-ratio limits, and skip
+  Windows-reserved or illegal archive filenames during extraction.
+- Harden artifact reads against non-regular files and mid-read growth, retry
+  transient Windows atomic-rename sharing violations, and disable external Git
+  credential helpers, external diff tools, and SSH commands in `GitRunner`.
+- Update `tiny_http`, `tao`, `zbus`, `zvariant`, and desktop lockfile
+  dependencies to resolve RustSec advisories and replace the yanked
+  `field-offset` crate, and refresh `THIRD-PARTY-NOTICES.txt`.
 
 ## [1.6.2] - 2026-12-22
 

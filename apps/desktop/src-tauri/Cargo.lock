@@ -2864,7 +2864,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "repodna-ai"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-core",
  "serde",
@@ -2876,7 +2876,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-app"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-ai",
  "repodna-core",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-architecture"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-core",
  "repodna-dependencies",
@@ -2902,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-core"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "regex",
  "schemars 1.2.3",
@@ -2915,7 +2915,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-dependencies"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "regex",
  "repodna-core",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-desktop"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-app",
  "repodna-core",
@@ -2943,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-discovery"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "flate2",
  "ignore",
@@ -2957,7 +2957,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-engine"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "rayon",
  "repodna-architecture",
@@ -2976,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-evolution"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-core",
  "repodna-dependencies",
@@ -2988,7 +2988,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-git"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-core",
  "thiserror 2.0.31",
@@ -2996,7 +2996,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-parser"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "regex",
  "repodna-core",
@@ -3007,7 +3007,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-plugin"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-core",
  "repodna-engine",
@@ -3019,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-project"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "regex",
  "repodna-core",
@@ -3031,7 +3031,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-quality"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-core",
  "repodna-parser",
@@ -3039,7 +3039,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-report"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "repodna-core",
  "resvg",
@@ -3050,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-security"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "regex",
  "repodna-core",
@@ -3059,7 +3059,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-server"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "getrandom 0.4.4",
  "repodna-app",
@@ -3074,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "repodna-store"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "flate2",
  "repodna-core",
