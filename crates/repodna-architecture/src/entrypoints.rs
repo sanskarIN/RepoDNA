@@ -473,11 +473,11 @@ mod tests {
             ("crates/cli/src/bin/app/sub/util.rs", "pub fn help() {}\n"),
             (
                 "win/gui.cpp",
-                "int wWinMain(void* hInstance) { return 0; }\n",
+                "int wWinMain(void* hInstance) {\n    return 0;\n}\n",
             ),
             (
                 "win/plugin.c",
-                "int DllMain(void* module, unsigned long reason) { return 1; }\n",
+                "int DllMain(void* module, unsigned long reason) {\n    return 1;\n}\n",
             ),
         ]);
         let files = sources(&analyzed);
