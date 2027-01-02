@@ -577,11 +577,11 @@ mod tests {
         let paths = StorePaths::new(dir.path());
         {
             let store = Store::open(paths.clone()).unwrap();
-            let valid = FileAnalysis {
-                language: "rust".into(),
-                ..FileAnalysis::default()
-            };
-            store.put("valid-key", &valid);
+            let spec = repodna_parser::LanguageRegistry::builtin()
+                .get("rust")
+                .unwrap();
+            let valid = repodna_parser::analyze_source(spec, "pub fn ok() {}\n");
+            store.put(&[("valid-key".to_owned(), &valid)]);
             store.finish();
             store
                 .lock()
