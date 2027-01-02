@@ -258,9 +258,10 @@ pub fn classify_constraint(
 /// Detects cross-manifest version requirement drift within each ecosystem.
 #[must_use]
 pub fn detect_version_drift(dependencies: &[DependencyRecord]) -> Vec<VersionDrift> {
+    type DriftGroup = (String, BTreeMap<String, BTreeSet<String>>);
+
     // Key: (ecosystem, normalized_name) -> (display_name, requirement -> sorted manifests)
-    let mut grouped: BTreeMap<(String, String), (String, BTreeMap<String, BTreeSet<String>>)> =
-        BTreeMap::new();
+    let mut grouped: BTreeMap<(String, String), DriftGroup> = BTreeMap::new();
 
     for dep in dependencies {
         if dep.internal || dep.source == "workspace" || dep.source == "path" {
