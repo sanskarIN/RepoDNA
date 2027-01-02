@@ -15,11 +15,9 @@
 
 use repodna_core::finding::Finding;
 use repodna_core::model::artifact::RepositoryDna;
-use serde::{Deserialize, Serialize};
 
 /// Controls how aggressively sensitive strings are scrubbed before export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RedactionPolicy {
     /// Do not redact text content.
     None,
@@ -31,8 +29,7 @@ pub enum RedactionPolicy {
 }
 
 /// Counts of redactions performed during an export pass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RedactionSummary {
     /// High-confidence secret or API token values redacted.
     pub tokens: u64,
@@ -553,7 +550,9 @@ pub fn redact_artifact(
         .iter_mut()
         .chain(out.tests.executions.iter_mut())
     {
-        scrub_string(&mut execution.output_tail, policy, &mut summary);
+        for line in &mut execution.output_tail {
+            scrub_string(line, policy, &mut summary);
+        }
     }
 
     if !summary.is_empty() {
