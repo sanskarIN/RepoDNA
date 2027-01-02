@@ -52,6 +52,23 @@ pub trait AnalysisCache: Send + Sync + fmt::Debug {
     /// Looks up a cached analysis.
     fn get(&self, key: &str) -> Option<FileAnalysis>;
 
+    /// Looks up multiple cached analyses in one batch.
+    ///
+    /// Implementations backed by a database or mutex can override this to amortize
+    /// locking and query overhead across a chunk of files.
+    fn get_many(&self, keys: &[&str]) -> HashMap<String, FileAnalysis> {
+        let mut results = HashMap::new();
+        for &key in keys {
+            if results.contains_key(key) {
+                continue;
+            }
+            if let Some(analysis) = self.get(key) {
+                results.insert(key.to_owned(), analysis);
+            }
+        }
+        results
+    }
+
     /// Stores analyses computed during the file pass.
     fn put(&self, entries: &[(String, &FileAnalysis)]);
 
@@ -252,7 +269,20 @@ struct Processed {
     cache_hit: bool,
 }
 
-fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed {
+/// Intermediate state after reading, hashing, and classifying one file, before
+/// lexical analysis and security scanning.
+struct Prepared<'a> {
+    discovered: &'a DiscoveredFile,
+    record: FileRecord,
+    classification: repodna_discovery::Classification,
+    language: Option<String>,
+    language_kind: Option<LanguageKind>,
+    sha256: Option<[u8; 32]>,
+    text: Option<String>,
+    cache_key: Option<String>,
+}
+
+fn prepare<'a>(discovered: &'a DiscoveredFile, context: &PassContext<'_>) -> Prepared<'a> {
     let options = context.options;
     let overrides = context.overrides;
     let config = options.config;
@@ -266,23 +296,9 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
         classification.category,
         discovered.bytes,
     );
-    let mut processed = Processed {
-        file: ScannedFile {
-            record: FileRecord::new(String::new(), FileCategory::Other, 0),
-            language_kind,
-            analysis: None,
-            tokens: None,
-            sha256: None,
-            mode: discovered.mode,
-            inline_tests: false,
-        },
-        content: None,
-        secrets: Vec::new(),
-        patterns: Vec::new(),
-        security_scanned: false,
-        cache_key: None,
-        cache_hit: false,
-    };
+    let mut sha256 = None;
+    let mut text = None;
+    let mut key = None;
 
     // Images, fonts, and other binary formats are recognized by extension and not read.
     if matches!(
@@ -297,10 +313,10 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
             ReadOutcome::Content(content) => {
                 record.hash = Some(content.short_hash());
                 record.binary = content.binary;
-                processed.file.sha256 = Some(content.sha256);
-                if let Some(text) = content.text.as_deref() {
+                sha256 = Some(content.sha256);
+                if let Some(file_text) = content.text {
                     if language.is_none()
-                        && let Some(first) = text.lines().next()
+                        && let Some(first) = file_text.lines().next()
                         && let Some(spec) = registry.detect_shebang(first)
                     {
                         language = Some(spec.id.clone());
@@ -318,85 +334,143 @@ fn process(discovered: &DiscoveredFile, context: &PassContext<'_>) -> Processed 
                                 | FileCategory::Other
                         )
                         && !overrides.source.matches(&discovered.path)
-                        && looks_generated(text, language.as_deref())
+                        && looks_generated(&file_text, language.as_deref())
                     {
                         classification.generated = true;
                         classification.category = FileCategory::Generated;
                         record.category = FileCategory::Generated;
                     }
-                    let spec = language.as_deref().and_then(|id| registry.get(id));
-                    let lexical =
-                        spec.is_some_and(|spec| spec.capability() == ParserCapability::Lexical);
-                    let code = matches!(
-                        classification.category,
-                        FileCategory::Source | FileCategory::Test
-                    ) && !classification.vendored
-                        && !classification.generated;
-                    match spec {
-                        Some(spec) if lexical && stages.contains(Stage::Parsing) => {
-                            let wants_tokens = code
-                                && classification.category == FileCategory::Source
-                                && (stages.contains(Stage::Duplication)
-                                    || stages.contains(Stage::Similarity));
-                            let key = options.cache.and_then(|_| {
-                                context
-                                    .fingerprints
-                                    .get(spec.id.as_str())
-                                    .map(|fingerprint| cache_key(&content.sha256, fingerprint))
-                            });
-                            let cached = options
-                                .cache
-                                .zip(key.as_deref())
-                                .and_then(|(cache, key)| cache.get(key));
-                            let (analysis, tokens) = match cached {
-                                Some(analysis) => {
-                                    processed.cache_hit = true;
-                                    let tokens = wants_tokens.then(|| {
-                                        tokenize(&repodna_parser::scan(text, &spec.syntax).lines)
-                                    });
-                                    (analysis, tokens)
-                                }
-                                None => {
-                                    processed.cache_key = key;
-                                    if wants_tokens {
-                                        let (analysis, tokens) = analyze_and_tokenize(spec, text);
-                                        (analysis, Some(tokens))
-                                    } else {
-                                        // Quick/standard profiles and excluded files
-                                        // require lexical metrics, not token hashes.
-                                        (analyze_source(spec, text), None)
-                                    }
-                                }
-                            };
-                            record.lines = Some(analysis.lines);
-                            record.analysis = Some(analysis.summary());
-                            if wants_tokens && let Some(tokens) = &tokens {
-                                processed.file.tokens =
-                                    Some(TokenStream::for_file(tokens, Some(&analysis)));
-                            }
-                            processed.file.analysis = Some(analysis);
-                        }
-                        Some(spec) => record.lines = Some(count_lines(spec, text)),
-                        None => record.lines = Some(plain_line_counts(text)),
-                    }
-                    processed.file.inline_tests =
-                        code && has_inline_tests(language.as_deref(), text);
-                    if stages.contains(Stage::Security)
-                        && classification.category != FileCategory::Lockfile
+                    if options.cache.is_some()
+                        && stages.contains(Stage::Parsing)
+                        && let Some(spec) = language.as_deref().and_then(|id| registry.get(id))
+                        && spec.capability() == ParserCapability::Lexical
                     {
-                        processed.security_scanned = true;
-                        processed.secrets = find_secrets(&discovered.path, text, spec);
-                        if !classification.vendored {
-                            processed.patterns = scan_patterns(&discovered.path, text, spec);
-                        }
+                        key = context
+                            .fingerprints
+                            .get(spec.id.as_str())
+                            .map(|fingerprint| cache_key(&content.sha256, fingerprint));
                     }
-                    if wants_content(&discovered.path) || is_dependency_file(&discovered.path) {
-                        processed.content = Some(text.to_owned());
-                    }
+                    text = Some(file_text);
                 }
             }
         }
     }
+
+    Prepared {
+        discovered,
+        record,
+        classification,
+        language,
+        language_kind,
+        sha256,
+        text,
+        cache_key: key,
+    }
+}
+
+fn finalize(
+    prepared: Prepared<'_>,
+    prefetched: Option<&HashMap<String, FileAnalysis>>,
+    context: &PassContext<'_>,
+) -> Processed {
+    let options = context.options;
+    let stages = options.stages;
+    let registry = options.registry;
+    let Prepared {
+        discovered,
+        mut record,
+        classification,
+        language,
+        language_kind,
+        sha256,
+        text,
+        cache_key,
+    } = prepared;
+
+    let mut processed = Processed {
+        file: ScannedFile {
+            record: FileRecord::new(String::new(), FileCategory::Other, 0),
+            language_kind,
+            analysis: None,
+            tokens: None,
+            sha256,
+            mode: discovered.mode,
+            inline_tests: false,
+        },
+        content: None,
+        secrets: Vec::new(),
+        patterns: Vec::new(),
+        security_scanned: false,
+        cache_key: None,
+        cache_hit: false,
+    };
+
+    if let Some(text) = text.as_deref() {
+        let spec = language.as_deref().and_then(|id| registry.get(id));
+        let lexical = spec.is_some_and(|spec| spec.capability() == ParserCapability::Lexical);
+        let code = matches!(
+            classification.category,
+            FileCategory::Source | FileCategory::Test
+        ) && !classification.vendored
+            && !classification.generated;
+        match spec {
+            Some(spec) if lexical && stages.contains(Stage::Parsing) => {
+                let wants_tokens = code
+                    && classification.category == FileCategory::Source
+                    && (stages.contains(Stage::Duplication) || stages.contains(Stage::Similarity));
+                let cached = cache_key.as_deref().and_then(|key| {
+                    prefetched
+                        .and_then(|map| map.get(key).cloned())
+                        .or_else(|| {
+                            if prefetched.is_none() {
+                                options.cache.and_then(|cache| cache.get(key))
+                            } else {
+                                None
+                            }
+                        })
+                });
+                let (analysis, tokens) = match cached {
+                    Some(analysis) => {
+                        processed.cache_hit = true;
+                        let tokens = wants_tokens
+                            .then(|| tokenize(&repodna_parser::scan(text, &spec.syntax).lines));
+                        (analysis, tokens)
+                    }
+                    None => {
+                        processed.cache_key = cache_key;
+                        if wants_tokens {
+                            let (analysis, tokens) = analyze_and_tokenize(spec, text);
+                            (analysis, Some(tokens))
+                        } else {
+                            // Quick/standard profiles and excluded files
+                            // require lexical metrics, not token hashes.
+                            (analyze_source(spec, text), None)
+                        }
+                    }
+                };
+                record.lines = Some(analysis.lines);
+                record.analysis = Some(analysis.summary());
+                if wants_tokens && let Some(tokens) = &tokens {
+                    processed.file.tokens = Some(TokenStream::for_file(tokens, Some(&analysis)));
+                }
+                processed.file.analysis = Some(analysis);
+            }
+            Some(spec) => record.lines = Some(count_lines(spec, text)),
+            None => record.lines = Some(plain_line_counts(text)),
+        }
+        processed.file.inline_tests = code && has_inline_tests(language.as_deref(), text);
+        if stages.contains(Stage::Security) && classification.category != FileCategory::Lockfile {
+            processed.security_scanned = true;
+            processed.secrets = find_secrets(&discovered.path, text, spec);
+            if !classification.vendored {
+                processed.patterns = scan_patterns(&discovered.path, text, spec);
+            }
+        }
+        if wants_content(&discovered.path) || is_dependency_file(&discovered.path) {
+            processed.content = Some(text.to_owned());
+        }
+    }
+
     record.language = language;
     record.generated = classification.generated;
     record.vendored = classification.vendored;
@@ -476,19 +550,59 @@ pub fn scan_files(
     let mut tokens_used = 0usize;
     for chunk in discovery.files.chunks(CHUNK) {
         cancel.check()?;
-        let work = || -> Result<Vec<Processed>, Cancelled> {
-            chunk
-                .par_iter()
-                .map(|file| {
-                    cancel.check()?;
-                    Ok(process(file, &context))
-                })
-                .collect()
+        let processed = if let Some(cache) = options.cache {
+            let prepare_work = || -> Result<Vec<Prepared<'_>>, Cancelled> {
+                chunk
+                    .par_iter()
+                    .map(|file| {
+                        cancel.check()?;
+                        Ok(prepare(file, &context))
+                    })
+                    .collect()
+            };
+            let prepared = match &pool {
+                Some(pool) => pool.install(prepare_work),
+                None => prepare_work(),
+            }?;
+            cancel.check()?;
+            let keys: Vec<&str> = prepared
+                .iter()
+                .filter_map(|item| item.cache_key.as_deref())
+                .collect();
+            let prefetched = if keys.is_empty() {
+                HashMap::new()
+            } else {
+                cache.get_many(&keys)
+            };
+            cancel.check()?;
+            let finalize_work = || -> Result<Vec<Processed>, Cancelled> {
+                prepared
+                    .into_par_iter()
+                    .map(|item| {
+                        cancel.check()?;
+                        Ok(finalize(item, Some(&prefetched), &context))
+                    })
+                    .collect()
+            };
+            match &pool {
+                Some(pool) => pool.install(finalize_work),
+                None => finalize_work(),
+            }?
+        } else {
+            let work = || -> Result<Vec<Processed>, Cancelled> {
+                chunk
+                    .par_iter()
+                    .map(|file| {
+                        cancel.check()?;
+                        Ok(finalize(prepare(file, &context), None, &context))
+                    })
+                    .collect()
+            };
+            match &pool {
+                Some(pool) => pool.install(work),
+                None => work(),
+            }?
         };
-        let processed = match &pool {
-            Some(pool) => pool.install(work),
-            None => work(),
-        }?;
         // Do not publish results or cache entries from an interrupted chunk.
         cancel.check()?;
         let mut misses: Vec<(usize, String)> = Vec::new();
@@ -1003,5 +1117,104 @@ mod tests {
         std::fs::write(dir.path().join("src/b.rs"), "pub fn b() { loop {} }\n").unwrap();
         let third = scan_files(dir.path(), &options, &cancel).unwrap();
         assert_eq!((third.cache_hits, third.cache_misses), (1, 1));
+    }
+
+    #[test]
+    fn batched_cache_uses_get_many_per_chunk_and_matches_uncached_scan() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug, Default)]
+        struct CountingCache {
+            entries: Mutex<HashMap<String, FileAnalysis>>,
+            single_gets: AtomicUsize,
+            batch_gets: AtomicUsize,
+        }
+        impl AnalysisCache for CountingCache {
+            fn get(&self, key: &str) -> Option<FileAnalysis> {
+                self.single_gets.fetch_add(1, Ordering::Relaxed);
+                self.entries.lock().unwrap().get(key).cloned()
+            }
+            fn get_many(&self, keys: &[&str]) -> HashMap<String, FileAnalysis> {
+                self.batch_gets.fetch_add(1, Ordering::Relaxed);
+                let map = self.entries.lock().unwrap();
+                keys.iter()
+                    .filter_map(|&k| map.get(k).cloned().map(|v| (k.to_owned(), v)))
+                    .collect()
+            }
+            fn put(&self, entries: &[(String, &FileAnalysis)]) {
+                let mut map = self.entries.lock().unwrap();
+                for (key, analysis) in entries {
+                    map.insert(key.clone(), (*analysis).clone());
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        write_tree(
+            dir.path(),
+            &[
+                (
+                    "src/a.rs",
+                    "pub fn alpha() -> i32 { 1 }
+",
+                ),
+                (
+                    "src/b.rs",
+                    "pub fn beta() -> i32 { 2 }
+",
+                ),
+                (
+                    "src/c.py",
+                    "def gamma():
+    return 3
+",
+                ),
+                (
+                    "src/d.ts",
+                    "export function delta(): number { return 4; }
+",
+                ),
+            ],
+        );
+        let config = Config::default();
+        let stages = StageSet::of(&[Stage::Discovery, Stage::Parsing, Stage::Duplication]);
+        let uncached = scan_files(
+            dir.path(),
+            &ScanOptions {
+                config: &config,
+                stages,
+                registry: LanguageRegistry::builtin(),
+                progress: &Progress::default(),
+                cache: None,
+            },
+            &CancellationToken::new(),
+        )
+        .unwrap();
+
+        let cache = CountingCache::default();
+        let opts = ScanOptions {
+            config: &config,
+            stages,
+            registry: LanguageRegistry::builtin(),
+            progress: &Progress::default(),
+            cache: Some(&cache),
+        };
+        let cold = scan_files(dir.path(), &opts, &CancellationToken::new()).unwrap();
+        assert_eq!(cold.cache_hits, 0);
+        assert_eq!(cold.cache_misses, 4);
+        assert_eq!(cache.single_gets.load(Ordering::Relaxed), 0);
+        assert_eq!(cache.batch_gets.load(Ordering::Relaxed), 1);
+
+        let warm = scan_files(dir.path(), &opts, &CancellationToken::new()).unwrap();
+        assert_eq!(warm.cache_hits, 4);
+        assert_eq!(warm.cache_misses, 0);
+        assert_eq!(cache.single_gets.load(Ordering::Relaxed), 0);
+        assert_eq!(cache.batch_gets.load(Ordering::Relaxed), 2);
+        assert_eq!(uncached.files.len(), warm.files.len());
+        for (plain, cached) in uncached.files.iter().zip(&warm.files) {
+            assert_eq!(plain.record, cached.record);
+            assert_eq!(plain.analysis, cached.analysis);
+        }
     }
 }
