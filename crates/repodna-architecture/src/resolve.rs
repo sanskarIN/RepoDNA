@@ -2305,7 +2305,7 @@ mod tests {
             ecosystem: "npm".into(),
             path: "apps/web".into(),
             manifest: "apps/web/package.json".into(),
-            file_count: 3,
+            internal_dependencies: Vec::new(),
         }];
         let sources = fixture.sources();
         let resolver = Resolver::new(&sources, &packages);
