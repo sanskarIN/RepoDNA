@@ -301,9 +301,10 @@ fn classify_role(fan_in: u32, fan_out: u32, instability: f64) -> ModuleRole {
 
 fn confidence_rank(confidence: Confidence) -> u8 {
     match confidence {
-        Confidence::Low => 0,
-        Confidence::Medium => 1,
-        Confidence::High => 2,
+        Confidence::Unavailable => 0,
+        Confidence::Low => 1,
+        Confidence::Medium => 2,
+        Confidence::High => 3,
     }
 }
 
