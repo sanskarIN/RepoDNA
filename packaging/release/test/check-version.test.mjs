@@ -403,3 +403,38 @@ test('rejects missing root entry in the npm lockfile', (t) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /missing workspace root/);
 });
+
+test('publication does not borrow highlights from an unrelated level-two section', (t) => {
+  const root = finalizedFixture(t);
+  const path = join(root, 'CHANGELOG.md');
+  const contents = readFileSync(path, 'utf8');
+  writeFileSync(path, contents.replace(
+    '- Verified release notes for tests.',
+    '  ## Maintenance policy\n\n- This is not a release highlight.',
+  ));
+  const result = check(root, ['--publish']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /published release notes must include an actual change/);
+});
+
+test('publication ignores provisional wording in an unrelated level-two section', (t) => {
+  const root = finalizedFixture(t);
+  const path = join(root, 'CHANGELOG.md');
+  const contents = readFileSync(path, 'utf8');
+  writeFileSync(path, contents.replace(
+    '- Verified release notes for tests.',
+    '- Verified release notes for tests.\n\n## Future plans\n\n- Do not publish.',
+  ));
+  const result = check(root, ['--publish']);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('publication rejects whitespace-only release highlights', (t) => {
+  const root = finalizedFixture(t);
+  const path = join(root, 'CHANGELOG.md');
+  const contents = readFileSync(path, 'utf8');
+  writeFileSync(path, contents.replace('- Verified release notes for tests.', '-   '));
+  const result = check(root, ['--publish']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /published release notes must include an actual change/);
+});
