@@ -234,8 +234,19 @@ pub fn infer_layer_name(module_id: &str) -> Option<&'static str> {
     let has = |candidates: &[&str]| tokens.iter().any(|token| candidates.contains(token));
 
     if has(&[
-        "cli", "ui", "web", "desktop", "frontend", "server", "http", "api", "routes",
-        "controllers", "views", "presentation", "wasm",
+        "cli",
+        "ui",
+        "web",
+        "desktop",
+        "frontend",
+        "server",
+        "http",
+        "api",
+        "routes",
+        "controllers",
+        "views",
+        "presentation",
+        "wasm",
     ]) {
         return Some("interface");
     }
@@ -550,9 +561,7 @@ pub fn diagnose_architecture(
     let average_instability = if connected.is_empty() {
         0.0
     } else {
-        round4(
-            connected.iter().map(|m| m.instability).sum::<f64>() / (connected.len() as f64),
-        )
+        round4(connected.iter().map(|m| m.instability).sum::<f64>() / (connected.len() as f64))
     };
     let n = modules.len();
     let graph_density = if n < 2 {
@@ -584,8 +593,7 @@ pub fn diagnose_architecture(
     } else {
         options.layer_rules.clone()
     };
-    let layer_violations =
-        detect_layer_violations(&report.module_edges, &rules, options.max_items);
+    let layer_violations = detect_layer_violations(&report.module_edges, &rules, options.max_items);
     let sdp_violations = detect_sdp_violations(
         &report.module_edges,
         &modules,
@@ -607,7 +615,9 @@ pub fn diagnose_architecture(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use repodna_core::model::architecture::{CycleLevel, DependencyCycle, ModuleKind, ModuleRecord};
+    use repodna_core::model::architecture::{
+        CycleLevel, DependencyCycle, ModuleKind, ModuleRecord,
+    };
 
     fn module(id: &str) -> ModuleRecord {
         ModuleRecord {
