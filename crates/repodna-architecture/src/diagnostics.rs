@@ -4,7 +4,7 @@
 //! repository files, producing deterministic, bounded, evidence-backed summaries.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use repodna_core::confidence::Confidence;
 use repodna_core::model::architecture::{ArchitectureReport, ModuleEdge};
@@ -481,11 +481,6 @@ pub fn suggest_cycle_breaks(
     report: &ArchitectureReport,
     max_items: usize,
 ) -> Vec<CycleBreakSuggestion> {
-    let mut edge_map: BTreeMap<(&str, &str), &ModuleEdge> = BTreeMap::new();
-    for edge in &report.module_edges {
-        edge_map.insert((edge.from.as_str(), edge.to.as_str()), edge);
-    }
-
     let mut suggestions = Vec::new();
     for cycle in &report.cycles {
         let members: BTreeSet<&str> = cycle.members.iter().map(String::as_str).collect();
