@@ -10,11 +10,18 @@ pub mod epochs;
 pub mod events;
 pub mod names;
 pub mod recent;
+pub mod risk;
 pub mod snapshots;
 pub mod story;
 
 pub use analysis::{EvolutionInput, EvolutionOutput, analyze};
 pub use names::LanguageNames;
+pub use risk::{
+    ActivityTrend, BusFactorSummary, DirectoryRisk, EvolutionRiskReport, FileRiskEntry,
+    MomentumSummary, OwnershipSilo, RiskFactorBreakdown, RiskOptions, RiskTier,
+    analyze_evolution_risk, compute_bus_factor, compute_momentum, detect_ownership_silos,
+    score_directories, score_files,
+};
 
 #[cfg(test)]
 pub(crate) mod testutil;
